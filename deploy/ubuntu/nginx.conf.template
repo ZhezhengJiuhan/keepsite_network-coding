@@ -86,5 +86,16 @@ server {
     }
     location ~ /\. { deny all; }
     location = /index.html { add_header Cache-Control "no-cache" always; }
+    # Compress only public text assets. API responses and image binaries stay on their own paths.
+    location ~ ^/(?:assets/[\w.-]+\.(?:js|css)|brand/[\w-]+\.svg)$ {
+        try_files $uri =404;
+        gzip on;
+        gzip_types application/javascript text/javascript text/css image/svg+xml;
+        gzip_min_length 1024;
+        gzip_comp_level 5;
+        gzip_vary on;
+        gzip_proxied any;
+        expires 1h;
+    }
     location / { try_files $uri $uri/ /index.html; }
 }

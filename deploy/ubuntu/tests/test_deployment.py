@@ -6,6 +6,7 @@ import sys
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -16,6 +17,25 @@ ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('prepare_release', ROOT / 'deploy/ubuntu/prepare-release.py')
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
+
+
+class PublicAssetTests(unittest.TestCase):
+    def test_gzip_and_freshness_only_apply_to_public_static_text(self):
+        site = (ROOT / 'deploy/ubuntu/nginx.conf.template').read_text(encoding='utf-8')
+        blocks = [(re.compile(pattern), body) for pattern, body in
+                  re.findall(r'location ~ (\S+) \{([^{}]*)\}', site) if 'gzip on;' in body]
+        self.assertEqual(len(blocks), 1)
+        rule, block = blocks[0]
+        for name in ('/assets/index-Bl9S6_x.js', '/assets/Introduction.4A-x.css', '/brand/ticket-k.svg'):
+            self.assertIsNotNone(rule.fullmatch(name), name)
+        for name in ('/api/auth/session', '/api/sync/events', '/api/android/releases/latest',
+                     '/api/media/example.js', '/api/auth/callback', '/index.html', '/tickets',
+                     '/assets/photo.webp', '/cinema/dusk.webp', '/brand/file.apk'):
+            self.assertIsNone(rule.search(name), name)
+        self.assertIn('try_files $uri =404;', block)
+        self.assertIn('gzip_vary on;', block)
+        self.assertNotIn('proxy_pass', block)
+        self.assertNotIn('add_header', block)  # Keep inheriting the server's security headers.
 
 
 class ArtifactTests(unittest.TestCase):
