@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalTest {
+    @Test fun densityRespectsFontSizeAndAvailableWidth() {
+        assertEquals(3, JournalLayout.COMPACT.columns(336f, 1f))
+        assertEquals(2, JournalLayout.COMPACT.columns(336f, 1.3f))
+        assertEquals(2, JournalLayout.LARGE.columns(336f, 1f))
+        assertEquals(1, JournalLayout.LIST.columns(1200f, 1f))
+        for (layout in JournalLayout.entries) {
+            assertEquals(1, layout.columns(0f, 2f))
+            for (width in 296..1024 step 8) {
+                assertTrue(layout.columns(width.toFloat(), 1.6f) <= layout.columns(width.toFloat(), 1f))
+            }
+        }
+    }
+
     private val photo = MediaRef("a".repeat(64), "a".repeat(64), 20, "image/png", 1, 1)
     private fun ticket(n: Int, date: String = "2024-02-29T19:30", note: String = "") =
         Ticket("film-$n", TicketFields("电影$n", "影院", "厅", "座", date), emptyMap(),

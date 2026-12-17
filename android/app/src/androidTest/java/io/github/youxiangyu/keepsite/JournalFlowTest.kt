@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -122,13 +124,19 @@ class JournalFlowTest {
         } finally { bitmap.recycle() }
     }
 
-    private fun withJournal(block: (ActivityScenario<MainActivity>) -> Unit) {
+    private fun withJournal(number: Int = 6, block: (ActivityScenario<MainActivity>) -> Unit) {
         val connectivity = instrumentation.targetContext.getSystemService(android.net.ConnectivityManager::class.java)
         check(Build.FINGERPRINT.contains("emulator") || Build.MODEL.startsWith("sdk_") || Build.PRODUCT.startsWith("sdk_")) {
             "Run this suite only on an isolated emulator"
         }
         check(connectivity.activeNetwork == null) { "Keep the test emulator offline to prevent the real update checker from connecting" }
-        val controller = fake(examples())
+        val originals = examples()
+        val controller = fake(List(number) { i ->
+            val ticket = originals[i % originals.size]
+            if (i < originals.size) ticket else ticket.copy(id = "example-$i", createdAt = 10L - i,
+                fields = ticket.fields.copy(title = if (i == 6) "超长中英文片名 The Last Show ".repeat(4) else "第 ${i + 1} 场",
+                    cinema = "影剧院".repeat(14)), processingStatus = if (i == 7) "no_match" else "ready")
+        })
         val monitor = ActivityLifecycleMonitorRegistry.getInstance()
         val inject = ActivityLifecycleCallback { activity, stage ->
             if (activity is MainActivity && stage == Stage.PRE_ON_CREATE) {
@@ -149,6 +157,10 @@ class JournalFlowTest {
 
     private fun tap(value: String) = onView(withText(value)).perform(click())
     private fun icon(value: String) = onView(withContentDescription(value)).perform(click())
+    private fun options() = icon("票夹选项")
+    private fun grid(activity: MainActivity) =
+        activity.findViewById<android.widget.FrameLayout>(R.id.content)
+            .let { it.getChildAt(it.childCount - 1) as android.widget.FrameLayout }.getChildAt(0) as RecyclerView
     private fun guest() {
         onView(withText("以游客身份体验")).perform(scrollTo(), click())
         onView(withText("跳过教学")).check(matches(isDisplayed()))
@@ -156,18 +168,44 @@ class JournalFlowTest {
 
     @Test fun viewportRemainsNavigable() = withJournal { scenario ->
         guest()
-        render("compact-guide")
-        onView(withText("下一步 →")).perform(scrollTo(), click())
-        render("compact-covers")
-        onView(withText("跳过教学")).perform(scrollTo(), click())
-        onView(withText("选择")).perform(scrollTo()).check(matches(isDisplayed()))
-        onView(withHint("搜索电影票")).perform(scrollTo()).check(matches(isDisplayed()))
-        scenario.onActivity { activity ->
-            val content = activity.findViewById<android.widget.FrameLayout>(R.id.content)
-            val grid = (content.getChildAt(0) as android.widget.LinearLayout).let { it.getChildAt(it.childCount - 1) }
-            assertTrue("The list must have a visible area", grid.height > 0 && grid.height * 3 >= content.height)
+        fun verifyViewport(step: String) {
+            scenario.onActivity { activity ->
+                val collection = grid(activity)
+                val root = activity.findViewById<View>(R.id.root)
+                val layout = collection.layoutManager as StaggeredGridLayoutManager
+                val header = checkNotNull(layout.findViewByPosition(0))
+                val usable = collection.height - header.bottom
+                val fraction = usable.toFloat() / root.height
+                android.util.Log.i("JournalArea", "$step $usable/${root.height} = $fraction")
+                assertTrue("Grid must fill the content panel", collection.height >= activity.findViewById<View>(R.id.content).height * 0.95)
+                val config = activity.resources.configuration
+                if (config.screenHeightDp >= 700 && config.fontScale <= 1.1f && config.screenWidthDp >= 350) {
+                    val minimum = if (step == "everyday") 0.72f else 0.48f
+                    assertTrue("Too little room for tickets in $step: $fraction", fraction >= minimum)
+                } else if (config.screenWidthDp >= 600 && config.screenHeightDp in 340..499 && config.fontScale <= 1.2f) {
+                    assertTrue("Landscape must show tickets during every lesson", fraction > 0.20f)
+                } else {
+                    assertTrue("A short screen must still allow scrolling into the grid", usable > 0 || collection.canScrollVertically(1))
+                }
+            }
         }
+        verifyViewport("welcome")
+        render("compact-guide")
+        tap("下一步 →")
+        verifyViewport("covers")
+        render("compact-covers")
+        tap("下一步 →")
+        verifyViewport("find")
+        tap("下一步 →")
+        verifyViewport("select")
+        tap("跳过教学")
+        verifyViewport("everyday")
         render("compact")
+        options()
+        onView(withText("选择")).check(matches(isDisplayed()))
+        pressBack()
+        icon("搜索电影票")
+        onView(withHint("搜索电影票")).check(matches(isDisplayed()))
     }
 
     @Test fun aDelayedNoteSurvivesRecreationAndRemoteEditsRequireConfirmation() = withJournal { scene ->
@@ -199,6 +237,65 @@ class JournalFlowTest {
         assertEquals("本地的最后一个字", state.tickets.first().note)
     }
 
+    @Test fun tutorialLeavesWithGridAndSearchDoesNotHideReplay() = withJournal(50) { scene ->
+        guest()
+        scene.onActivity { activity -> grid(activity).scrollBy(0, grid(activity).height) }
+        instrumentation.waitForIdleSync()
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            val layout = list.layoutManager as StaggeredGridLayoutManager
+            assertNull("Onboarding must scroll away", layout.findViewByPosition(0))
+            assertTrue(list.canScrollVertically(-1))
+        }
+        render("reading")
+        icon("票夹")
+        tap("跳过教学")
+        render("wall")
+        options()
+        render("tools")
+        tap("有备注")
+        onView(withText("选择")).check(matches(org.hamcrest.Matchers.not(isEnabled())))
+        tap("全部电影票")
+        onView(withText("选择")).check(matches(isEnabled()))
+        tap("完成")
+        icon("搜索电影票")
+        onView(withHint("搜索电影票")).perform(replaceText("第 42 场"), closeSoftKeyboard())
+        onView(withText("找到 1 张 · 共 50 张")).check(matches(isDisplayed()))
+        onView(withText("影剧院".repeat(14))).check { view, _ ->
+            assertEquals(1, (view as android.widget.TextView).lineCount)
+        }
+        render("search")
+        icon("打开第 42 场详情")
+        pressBack()
+        onView(withHint("搜索电影票")).check(matches(withText("第 42 场")))
+        icon("我的")
+        onView(withText("新手教学")).perform(scrollTo(), click())
+        onView(withText("跳过教学")).check(matches(isDisplayed()))
+        tap("跳过教学")
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            list.scrollBy(0, list.height * 2)
+        }
+        instrumentation.waitForIdleSync()
+        fun anchor(activity: MainActivity): Pair<Int, Int> {
+            val layout = grid(activity).layoutManager as StaggeredGridLayoutManager
+            val index = layout.findFirstVisibleItemPositions(null).filter { it > 0 }.min()
+            return index to layout.getDecoratedTop(checkNotNull(layout.findViewByPosition(index)))
+        }
+        var before = 0 to 0
+        scene.onActivity { before = anchor(it) }
+        assertTrue(before.first > 1)
+        scene.recreate()
+        scene.onActivity { assertEquals(before, anchor(it)) }
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            list.scrollBy(0, Int.MAX_VALUE / 2)
+            assertFalse(list.canScrollVertically(1))
+            val last = checkNotNull(list.layoutManager!!.findViewByPosition(50))
+            assertTrue(last.bottom <= list.height)
+        }
+    }
+
     @Test fun memoryOnlyNoteIsVisibleAndAccountSwitchDropsIt() = withJournal { scene ->
         guest(); tap("跳过教学"); icon("打开海边来信详情"); tap("添加备注")
         scene.onActivity {
@@ -214,12 +311,93 @@ class JournalFlowTest {
         onView(withText("跳过教学")).check(matches(isDisplayed()))
     }
 
-    @Test fun selectionEndsOnNewDraftAndReviewRestoresItsSource() = withJournal {
+    @Test fun regularWalletShowsContentAndPreservesReadingPositionAfterDetail() = withJournal(150) { scene ->
+        guest()
+        scene.onActivity {
+            update(state.copy(session = visitor.copy(userId = "member-" + visitor.userId,
+                guestExpiresAt = null, name = "影迷", email = "viewer@example.test")))
+        }
+        tap("跳过教学")
+        render("regular")
+        fun anchor(activity: MainActivity): Pair<Int, Int> {
+            val layout = grid(activity).layoutManager as StaggeredGridLayoutManager
+            val first = layout.findFirstVisibleItemPositions(null).filter { it >= 0 }.min()
+            return first to layout.getDecoratedTop(checkNotNull(layout.findViewByPosition(first)))
+        }
+        var before = 0 to 0
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            val header = checkNotNull(list.layoutManager!!.findViewByPosition(0))
+            val root = activity.findViewById<View>(R.id.root)
+            val visibleHeight = list.height - header.bottom
+            android.util.Log.i("JournalArea", "regular $visibleHeight/${root.height} scrolling ${list.height}/${root.height}")
+            assertTrue(visibleHeight > root.height * 0.77)
+            assertTrue(list.height > root.height * 0.84)
+            list.scrollBy(0, list.height)
+        }
+        instrumentation.waitForIdleSync()
+        scene.onActivity { activity ->
+            before = anchor(activity)
+            val list = grid(activity)
+            checkNotNull(list.layoutManager!!.findViewByPosition(before.first + 3)).performClick()
+        }
+        onView(withText("电影票信息")).check(matches(isDisplayed()))
+        pressBack()
+        scene.onActivity { assertEquals(before, anchor(it)) }
+        val wall = onView(isAssignableFrom(RecyclerView::class.java))
+        wall.perform(swipeUp())
+        onView(withId(R.id.navigation)).check(matches(org.hamcrest.Matchers.not(isDisplayed())))
+        scene.onActivity { activity ->
+            val screen = activity.findViewById<View>(R.id.root).height
+            val area = grid(activity).height
+            android.util.Log.i("JournalArea", "immersive $area/$screen")
+            assertTrue(area > screen * 0.9)
+        }
+        render("immersive")
+        wall.perform(swipeDown())
+        onView(withId(R.id.navigation)).check(matches(isDisplayed()))
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            list.scrollBy(0, Int.MAX_VALUE / 2)
+            list.scrollBy(0, -list.height / 4)
+        }
+        wall.perform(swipeUp())
+        onView(withId(R.id.navigation)).check(matches(isDisplayed()))
+        scene.onActivity { activity ->
+            val list = grid(activity)
+            assertFalse(list.canScrollVertically(1))
+            assertTrue(checkNotNull(list.layoutManager!!.findViewByPosition(150)).bottom <= list.height)
+        }
+        icon("票夹")
+        options()
+        tap("大图")
+        tap("完成")
+        render("large")
+        scene.recreate()
+        scene.onActivity { activity ->
+            val model = ViewModelProvider(activity)[UiViewModel::class.java]
+            assertEquals(JournalLayout.LARGE, model.journal.layout)
+            update(state.copy(session = visitor))
+            assertEquals(JournalLayout.COMPACT, model.journal.layout)
+        }
+    }
+
+    @Test fun selectionEndsOnNewDraftAndReviewRestoresItsSource() = withJournal { scene ->
         guest(); tap("跳过教学")
-        tap("选择"); icon("选择海边来信"); icon("录入电影票")
+        options(); tap("选择"); icon("选择海边来信")
+        onView(withId(R.id.navigation)).check(matches(org.hamcrest.Matchers.not(isDisplayed())))
+        pressBack()
+        icon("录入电影票")
+        onView(withId(R.id.navigation)).check(matches(org.hamcrest.Matchers.not(isDisplayed())))
+        onView(withText("选择原票照片")).check(matches(isDisplayed()))
+        onView(withContentDescription("待保存的原票照片")).check(matches(org.hamcrest.Matchers.not(isDisplayed())))
+        onView(withHint("座位")).check(matches(isDisplayed()))
         render("editor")
         pressBack()
+        scene.onActivity { assertFalse(ViewModelProvider(it)[UiViewModel::class.java].selection.active) }
+        options()
         onView(withText("选择")).check(matches(isDisplayed()))
+        pressBack()
         icon("我的"); icon("观影回顾")
         pressBack()
         onView(withText("按月回看")).check(matches(isDisplayed()))
@@ -258,14 +436,21 @@ class JournalFlowTest {
         tap("12 日 · 1 场")
         onView(withText("海边来信")).check(matches(isDisplayed()))
         render("month")
+        options()
+        onView(withText("观影回顾")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+        pressBack()
+        pressBack()
+        onView(withContentDescription("2026年10月 · 3 张")).check(matches(isDisplayed()))
+        pressBack()
+        onView(withText("按月回看")).check(matches(isDisplayed()))
     }
 
     @Test fun selectionDoesNotReloadAndRequiresConfirmation() = withJournal {
         guest(); tap("跳过教学")
         render("before-selection")
         val before = loads
-        tap("选择")
-        icon("选择海边来信")
+        onView(withContentDescription("打开海边来信详情")).perform(longClick())
+        onView(withText("已选 1 张")).check(matches(isDisplayed()))
         onView(withContentDescription("选择雨夜列车")).perform(longClick())
         assertEquals(before, loads)
         render("selected")
@@ -275,11 +460,15 @@ class JournalFlowTest {
         tap("删除")
         onView(withId(android.R.id.button1)).perform(click())
         assertEquals(4, state.tickets.size)
-        icon("切换为列表")
+        options()
+        tap("列表")
+        tap("完成")
         render("list")
-        icon("切换到夜场")
+        options()
+        tap("切换到夜场")
         render("night")
-        icon("切换到日场")
+        options()
+        tap("切换到日场")
         assertEquals(4, state.tickets.size)
     }
 }

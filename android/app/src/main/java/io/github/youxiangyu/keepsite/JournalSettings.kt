@@ -15,7 +15,7 @@ class JournalSettings(context: Context) {
     private val preferences = context.getSharedPreferences("journal", Context.MODE_PRIVATE)
     private var owner: String? = null
     var step: Int? = null
-    var list = false
+    var layout = JournalLayout.COMPACT
         private set
     var pinned: String? = null
         private set
@@ -28,7 +28,12 @@ class JournalSettings(context: Context) {
     fun bind(account: String?) {
         owner = account?.let { sha256(it.toByteArray()) }
         step = if (owner != null && !preferences.getBoolean("$owner.guide.v1", false)) 0 else null
-        list = owner != null && preferences.getBoolean("$owner.list", false)
+        layout = when {
+            owner == null -> JournalLayout.COMPACT
+            preferences.getBoolean("$owner.list", false) -> JournalLayout.LIST
+            preferences.getBoolean("$owner.large", false) -> JournalLayout.LARGE
+            else -> JournalLayout.COMPACT
+        }
         pinned = owner?.let { preferences.getString("$it.pin", null) }
         follow = owner == null || preferences.getBoolean("$owner.follow", true)
     }
@@ -36,9 +41,12 @@ class JournalSettings(context: Context) {
         step = null
         if (owner != null) preferences.edit { putBoolean("$owner.guide.v1", true) }
     }
-    fun changeLayout() {
-        list = !list
-        if (owner != null) preferences.edit { putBoolean("$owner.list", list) }
+    fun changeLayout(value: JournalLayout) {
+        layout = value
+        if (owner != null) preferences.edit {
+            putBoolean("$owner.list", value == JournalLayout.LIST)
+            putBoolean("$owner.large", value == JournalLayout.LARGE)
+        }
     }
     fun setBackground(ticket: Ticket?) {
         pinned = ticket?.takeIf { it.artwork() != null }?.id

@@ -585,13 +585,13 @@ class AppRepository(context: Context) : AppController {
             active.photo?.delete()
             return
         }
-        finishDraft(active, expected)
+        finishDraft(active, expected, "电影票已保存")
     }
-    private fun finishDraft(active: Draft, expected: Long) {
+    private fun finishDraft(active: Draft, expected: Long, feedback: String) {
         guard(expected)
         if (draft?.operationId != active.operationId) return
         AtomicFile(File(draftDirectory(), "draft.json")).delete(); active.photo?.delete(); draft = null
-        publish { it.copy(draft = null, message = "服务端已确认保存。", error = "") }
+        publish { it.copy(draft = null, message = "", error = "", feedback = LibraryFeedback(feedback)) }
     }
     override fun discardDraft() = run { expected ->
         val active = draft ?: return@run
@@ -600,8 +600,7 @@ class AppRepository(context: Context) : AppController {
             if (receipt == null) throw ApiFailure(message = "提交结果尚未确认，请先核对并重试保存。")
             synchronize(expected, receipt)
         }
-        finishDraft(active, expected)
-        publish { it.copy(message = "当前草稿已关闭。") }
+        finishDraft(active, expected, if (active.awaitingConfirmation) "已核对保存结果" else "已关闭草稿")
     }
     private fun ticketAction(request: TicketCommand) =
         run(if (request.processing) "正在重新处理" else "正在删除") { expected ->
@@ -625,7 +624,9 @@ class AppRepository(context: Context) : AppController {
             }
             guard(expected); synchronize(expected, receipt)
             synchronized(lock) { guard(expected); pending.remove(request.key) }
-            publish { it.copy(message = if (request.processing) "处理任务已登记。" else "已删除 ${request.ids.size} 张电影票。") }
+            publish { it.copy(message = "", feedback = LibraryFeedback(
+                if (request.processing) "处理任务已登记" else "已删除 ${request.ids.size} 张电影票"
+            )) }
         }
 
     override fun deleteTickets(tickets: List<Ticket>) = ticketAction(TicketCommand.delete(tickets))

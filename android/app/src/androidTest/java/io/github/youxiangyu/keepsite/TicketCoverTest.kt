@@ -81,7 +81,9 @@ class TicketCoverTest {
             val scenario = try { ActivityScenario.launch(MainActivity::class.java) }
             finally { if (Build.VERSION.SDK_INT >= 29) instrumentation.uiAutomation.dropShellPermissionIdentity() }
             scenario.use {
+                onView(withContentDescription("搜索电影票")).perform(click())
                 onView(withHint("搜索电影票")).check(matches(isDisplayed()))
+                onView(withContentDescription("退出搜索")).perform(click())
                 onView(withContentDescription("我的")).perform(click())
                 onView(withText("账户与登录")).check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
                 onView(withContentDescription("票夹")).perform(click())

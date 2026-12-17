@@ -8,7 +8,7 @@ import io.github.youxiangyu.keepsite.core.AppRepository
 import io.github.youxiangyu.keepsite.updates.AndroidUpdateRuntime
 import io.github.youxiangyu.keepsite.updates.HandoffKind
 
-data class ListPosition(val month: String?, val id: String, val index: Int, val offset: Int)
+data class ListPosition(val month: String?, val id: String?, val index: Int, val offset: Int)
 class UiViewModel internal constructor(application: Application, val controller: AppController) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, AppRepository(application))
     val updates = AndroidUpdateRuntime(application)
@@ -34,6 +34,7 @@ class UiViewModel internal constructor(application: Application, val controller:
     var afterDraftRoute = "library"
     var libraryAccount: String? = null
     var libraryQuery = ""
+    var searching = false
     var librarySort = 0
     var allMonths = false
     var transferDetails = false

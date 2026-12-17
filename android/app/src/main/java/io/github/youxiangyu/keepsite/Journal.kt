@@ -4,6 +4,13 @@ import io.github.youxiangyu.keepsite.core.MAX_SELECTION
 import io.github.youxiangyu.keepsite.core.Ticket
 import io.github.youxiangyu.keepsite.ui.Presentation
 
+enum class JournalLayout(val label: String, private val minColumnDp: Int, private val maxColumns: Int) {
+    COMPACT("紧凑", 108, 6), LARGE("大图", 156, 4), LIST("列表", 1, 1);
+
+    fun columns(availableDp: Float, fontScale: Float) =
+        (availableDp / (minColumnDp * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, maxColumns)
+}
+
 enum class JournalFilter(val label: String) {
     ALL("全部电影票"), NOTES("有备注"), INCOMPLETE("待补全"), NO_POSTER("暂无海报");
 

@@ -25,12 +25,14 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.isEmpty
 import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
 import androidx.core.net.toUri
 import androidx.core.widget.doAfterTextChanged
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.google.android.material.button.MaterialButton
@@ -87,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private var screenKey: Any? = null
     private var adapter: TicketAdapter? = null
     private var ticketGrid: RecyclerView? = null
+    private var reading = false
     private var arrivals: MaterialButton? = null
     private var detailCover: MediaPresenter? = null
     private var deleteDialog: android.app.Dialog? = null
@@ -98,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var editorFields = listOf<EditText>()
     private var editorDate: Button? = null
     private var editorPhoto: MediaPresenter? = null
+    private var editorPreview: LinearLayout? = null
     private var editorPhotoButton: Button? = null
     private var editorSave: Button? = null
     private var editorStatus: TextView? = null
@@ -155,6 +159,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     selection.active -> endSelection()
+                    model.route == "library" && model.searching -> libraryActions?.exitSearch()
                     model.route == "editor" -> leaveDraft()
                     model.route != "library" -> navigate(parentRoute(model.route))
                     controller.snapshot().session?.authenticated != true && model.authForm.mode != "login" -> setAuthMode("login")
@@ -199,15 +204,16 @@ class MainActivity : AppCompatActivity() {
     private fun releaseScreen(keepZoom: Boolean = false) {
         deleteDialog?.dismiss(); deleteDialog = null; detailCover = null
         toolsDialog?.dismiss(); toolsDialog = null
-        libraryActions = null; backdrop?.close(); backdrop = null
+        libraryActions = null; binding.selectionTray.removeAllViews()
+        backdrop?.close(); backdrop = null
         editorNote = null; editorCounter = null; editorConflict = null
         if (!keepZoom) { zoomDialog?.dismiss(); zoomDialog = null; zoomHash = null }
-        ticketGrid = null; arrivals = null
+        ticketGrid = null; arrivals = null; reading = false
         updateCoverNotice = null
         updatePanels.clear(); authInputs = emptyList()
         editorNoticePlacement?.close(); editorNoticePlacement = null; editorLayout = null
         adapter?.close(); adapter = null; media.forEach { it.close() }; media.clear()
-        editorPhoto = null; editorFields = emptyList(); editorDate = null
+        editorPhoto = null; editorPreview = null; editorFields = emptyList(); editorDate = null
         editorSave = null; editorStatus = null; editorPhotoButton = null
         libraryEmpty = null; libraryDraft = null
     }
@@ -241,7 +247,7 @@ class MainActivity : AppCompatActivity() {
             model.filter = JournalFilter.ALL; selection.cancel(); model.day = null
             model.monthFrom = "mine"; model.noteOnly = false; model.detailExpanded = false
             model.reviewFrom = "library"; model.reviewScroll = 0; model.reviewYear = null; model.typedNote = null
-            model.libraryAccount = nextAccount; model.libraryQuery = ""; model.librarySort = 0
+            model.libraryAccount = nextAccount; model.libraryQuery = ""; model.librarySort = 0; model.searching = false
             model.allMonths = false; model.transferDetails = false; model.originalExpanded = false; model.detailScroll = 0; model.listPosition = null
             model.feedback = null; model.afterDraftRoute = "library"
         }
@@ -278,7 +284,9 @@ class MainActivity : AppCompatActivity() {
                     if (route == "editor") {
                         if (controller.snapshot().draft != null) navigate("editor")
                         else { model.noteOnly = false; model.afterDraftRoute = "library"; model.awaitingDraft = true; controller.newDraft() }
-                    } else if (model.route == "editor") leaveDraft(route) else navigate(route)
+                    } else if (model.route == "editor") leaveDraft(route)
+                    else if (model.route == "library" && route == "library") ticketGrid?.scrollToPosition(0)
+                    else navigate(route)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
@@ -373,20 +381,23 @@ class MainActivity : AppCompatActivity() {
         "mine" -> if (selected) R.drawable.ic_person_filled else R.drawable.ic_person
         else -> if (selected) R.drawable.ic_ticket_filled else R.drawable.ic_ticket
     }
+    private fun openReview() {
+        model.reviewFrom = model.route
+        model.reviewScroll = 0
+        model.listPosition = adapter?.position() ?: model.listPosition
+        navigate("review")
+    }
+    private fun toggleTheme() {
+        journal.night = !journal.night
+        delegate.localNightMode = if (journal.night) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+    }
     private fun styleChrome() {
         ViewCompat.setAccessibilityHeading(binding.brand, true)
-        binding.review.setOnClickListener {
-            model.reviewFrom = model.route; model.reviewScroll = 0
-            model.listPosition = adapter?.position() ?: model.listPosition
-            navigate("review")
-        }
+        binding.review.setOnClickListener { openReview() }
         binding.themeToggle.apply {
             contentDescription = getString(if (journal.night) R.string.journal_day else R.string.journal_night)
             setImageResource(if (journal.night) R.drawable.ic_sun else R.drawable.ic_moon)
-            setOnClickListener {
-                journal.night = !journal.night
-                delegate.localNightMode = if (journal.night) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
-            }
+            setOnClickListener { toggleTheme() }
         }
         listOf(binding.connection, binding.notice).forEach { banner ->
             banner.style(Type.Label); banner.setTextColor(getColor(R.color.mv_muted))
@@ -400,12 +411,18 @@ class MainActivity : AppCompatActivity() {
     private fun updateChromeVisibility() {
         val authenticated = controller.snapshot().session?.authenticated == true
         binding.root.setBackgroundColor(getColor(if (authenticated) R.color.mv_background else R.color.mv_auth))
-        binding.header.isVisible = !keyboardVisible && (!authenticated || model.route != "editor")
+        binding.header.isVisible = !keyboardVisible && (!authenticated || model.route == "mine")
         binding.review.isVisible = authenticated && model.route in setOf("library", "mine")
         binding.themeToggle.isVisible = authenticated
         libraryActions?.updateVisibility(keyboardVisible)
         binding.connection.isVisible = !keyboardVisible && authenticated && !controller.snapshot().connected
-        binding.navigation.isVisible = !keyboardVisible && authenticated
+        updateBottomBar(authenticated)
+    }
+    private fun updateBottomBar(authenticated: Boolean) {
+        val visible = authenticated && !keyboardVisible
+        if (!visible || selection.active || model.route != "library") reading = false
+        binding.selectionTray.isVisible = visible && selection.active
+        binding.navigation.isVisible = visible && !selection.active && !reading && model.route != "editor"
     }
     private fun scrollColumn(): LinearLayout {
         val column = BoundedColumn(this).apply { maxWidth = dp(Size.CONTENT_MAX); setPadding(dp(Space.PAGE), dp(Space.S), dp(Space.PAGE), dp(Space.XXL)) }
@@ -519,25 +536,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun libraryScreen(month: String? = null) {
-        val split = resources.configuration.run { screenHeightDp < 500 && screenWidthDp >= 540 }
-        val box = (if (split) row() else column()).apply { setPadding(dp(Space.PAGE), dp(Space.S), dp(Space.PAGE), 0) }
-        val header = column()
-        val top = JournalHeaderScroll(this).apply { addView(header, FrameLayout.LayoutParams(-1, -2)) }
-        if (split) box.addView(top, LinearLayout.LayoutParams(dp(Size.CONTROLS), -1).apply { marginEnd = dp(Space.L) })
-        else box.add(top)
+        val header = column().apply { setPadding(0, dp(Space.XS), 0, dp(Space.S)) }
         if (month != null) header.addWrapped(backAction(routeTitle(model.monthFrom), model.monthFrom))
-        val controls = LibraryActions(this, model, month, { updateLibrary(controller.snapshot()) }, ::showTools)
+        val controls = LibraryActions(this, model, month,
+            update = { updateLibrary(controller.snapshot()) },
+            show = { dialog -> toolsDialog?.dismiss(); toolsDialog = dialog; dialog.show() },
+            review = ::openReview, toggleTheme = ::toggleTheme, backgroundPicker = ::chooseBackground,
+            refresh = { controller.refreshLibrary(); adapter?.retryFailedImages() },
+            begin = { selection.start(); updateSelection() })
         libraryActions = controls
         controls.attach(header)
-        controls.pin.setOnClickListener { chooseBackground() }
+        binding.selectionTray.addView(controls.tray, FrameLayout.LayoutParams(-1, -2))
         controls.shuffle.setOnClickListener { adapter?.visible?.randomOrNull()?.let { openDetail(it, model.route) } }
-        controls.refresh.setOnClickListener { controller.refreshLibrary(); adapter?.retryFailedImages() }
         controls.reviewDay.setOnClickListener { if (month != null) chooseDay(month) }
-        controls.begin.setOnClickListener {
-            currentFocus?.clearFocus()
-            WindowCompat.getInsetsController(window, binding.root).hide(WindowInsetsCompat.Type.ime())
-            selection.start(); updateSelection()
-        }
         controls.cancel.setOnClickListener { endSelection() }
         controls.all.setOnClickListener {
             val visible = adapter?.visible ?: return@setOnClickListener
@@ -550,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         }
         val expiry = controller.snapshot().session?.guestExpiresAt
         if (month == null && expiry != null) {
-            val brief = split || resources.configuration.run { screenWidthDp < 360 || fontScale > 1.1f }
+            val brief = resources.configuration.run { screenWidthDp < 360 || fontScale > 1.1f }
             controls.guest.text = getString(if (brief) R.string.journal_expiry_short else R.string.journal_expiry, guestDate(expiry))
             controls.guest.setOnClickListener { navigate("account") }
         }
@@ -558,36 +569,83 @@ class MainActivity : AppCompatActivity() {
         libraryDraft = action("继续未完成的录入") { navigate("editor") }.also { header.add(it, Space.S) }
         addCoverNotice(header)
         libraryEmpty = label("", color = R.color.mv_muted).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(Space.L), 0, dp(Space.L))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(Space.XL), 0, dp(Space.L))
+        }.also { header.add(it) }
+
+        val grid = RecyclerView(this).apply {
+            setPadding(dp(Space.M), 0, dp(Space.M), dp(Space.L))
+            clipToPadding = false
+            itemAnimator = null
         }
-        val grid = RecyclerView(this).apply { setPadding(0, dp(Space.L), 0, dp(Space.L)); clipToPadding = false; itemAnimator = null }
-        val manager = StaggeredGridLayoutManager(if (journal.list) 1 else 2, StaggeredGridLayoutManager.VERTICAL)
+        val manager = StaggeredGridLayoutManager(libraryColumns(resources.displayMetrics.widthPixels), StaggeredGridLayoutManager.VERTICAL)
         grid.layoutManager = manager
         grid.addItemDecoration(object : RecyclerView.ItemDecoration() {
             override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
-                val gap = dp(Space.M); val columns = manager.spanCount
-                val span = ((view.layoutParams as? StaggeredGridLayoutManager.LayoutParams)?.spanIndex ?: 0).coerceIn(0, columns - 1)
-                outRect.set(gap * span / columns, 0, gap - gap * (span + 1) / columns, dp(Space.L))
+                val params = view.layoutParams as? StaggeredGridLayoutManager.LayoutParams ?: return
+                if (params.isFullSpan) return
+                val gap = dp(Space.S)
+                val columns = manager.spanCount
+                val span = params.spanIndex.coerceIn(0, columns - 1)
+                outRect.set(gap * span / columns, 0, gap - gap * (span + 1) / columns, dp(Space.M))
             }
         })
         grid.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val minimum = dp((156 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
-            val columns = if (journal.list) 1 else (grid.width / minimum).coerceIn(1, 4)
+            val columns = libraryColumns(grid.width)
             if (manager.spanCount != columns) { manager.spanCount = columns; grid.invalidateItemDecorations() }
         }
+        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            private val accessibility = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            private var userScroll = false
+            private var travel = 0
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    userScroll = true
+                    travel = 0
+                    if (keyboardVisible) controls.hideKeyboard()
+                } else if (newState == RecyclerView.SCROLL_STATE_IDLE) userScroll = false
+            }
+            private fun revealEnd() {
+                if (ticketGrid !== grid || !reading || grid.canScrollVertically(1)) return
+                reading = false
+                // When the tray comes back, keep the last ticket fully above it.
+                grid.doOnNextLayout {
+                    if (grid === ticketGrid && !reading) grid.scrollBy(0, binding.navigation.height)
+                }
+                updateBottomBar(account != null)
+            }
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (ticketGrid !== grid || month != null || !userScroll || dy == 0) return
+                travel = if ((dy > 0) == (travel > 0)) travel + dy else dy
+                if (!grid.canScrollVertically(1)) return revealEnd()
+                val show = manager.findViewByPosition(0) != null || travel < -dp(Space.M) ||
+                    selection.active || keyboardVisible || accessibility?.isTouchExplorationEnabled == true
+                if ((!reading && !show && travel > dp(Space.L)) || (reading && show)) {
+                    reading = !show
+                    if (reading) grid.doOnNextLayout { revealEnd() }
+                    updateBottomBar(account != null)
+                }
+            }
+        })
         ticketGrid = grid
-        adapter = TicketAdapter(); grid.adapter = adapter
+        val tickets = TicketAdapter()
+        adapter = tickets
+        grid.adapter = ConcatAdapter(JournalHeaderAdapter(header), tickets)
         val surface = FrameLayout(this)
         surface.addView(grid, FrameLayout.LayoutParams(-1, -1))
-        arrivals = action("") { adapter?.revealIncoming() }.also {
+        arrivals = action("") { tickets.revealIncoming() }.also {
             it.isVisible = false
             it.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             surface.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP))
         }
-        surface.addView(libraryEmpty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-        box.addView(surface, if (split) LinearLayout.LayoutParams(0, -1, 1f) else LinearLayout.LayoutParams(-1, 0, 1f))
-        binding.content.addView(box, ViewGroup.LayoutParams(-1, -1))
+        binding.content.addView(surface, ViewGroup.LayoutParams(-1, -1))
     }
+
+    private fun libraryColumns(width: Int): Int {
+        val space = width / resources.displayMetrics.density - 2 * Space.M
+        return journal.layout.columns(space, resources.configuration.fontScale)
+    }
+
     private fun applyBackdrop(ticket: Ticket?, detail: Boolean) {
         val poster = ticket?.artwork()
         val preference = controller.snapshot().coverPreference
@@ -673,6 +731,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateSelection() {
         val items = adapter?.visible.orEmpty()
         libraryActions?.updateSelection(items.size, controller.snapshot().busy.isNotBlank())
+        updateBottomBar(account != null)
         adapter?.paintSelection()
     }
     private fun endSelection() { selection.cancel(); updateSelection() }
@@ -713,6 +772,7 @@ class MainActivity : AppCompatActivity() {
             if (ordered.isEmpty() || hadSelection && selection.ids.isEmpty()) selection.cancel()
         }
         libraryActions?.update(state, ordered)
+        updateBottomBar(state.session?.authenticated == true)
         if (month == null) applyBackdrop(state.tickets.find { it.id == journal.pinned }, detail = false)
         libraryDraft?.isVisible = state.draft != null
         libraryEmpty?.apply {
@@ -731,7 +791,7 @@ class MainActivity : AppCompatActivity() {
         private val bound = mutableSetOf<Holder>()
         private var coverPreference: String? = null
         private var filter: JournalQuery? = null
-        private var list = journal.list
+        private var layout = journal.layout
         val visible: List<Ticket> get() = tickets
         private val incoming = mutableSetOf<String>()
         private var fadeIn = emptySet<String>()
@@ -741,17 +801,19 @@ class MainActivity : AppCompatActivity() {
             val layout = manager ?: return null
             val first = layout.findFirstVisibleItemPositions(null).filter { it >= 0 }.minOrNull() ?: return null
             val card = layout.findViewByPosition(first) ?: return null
-            val ticket = tickets.getOrNull(first) ?: return null
-            return ListPosition(model.month.takeIf { model.route == "month" }, ticket.id, first, layout.getDecoratedTop(card) - layout.paddingTop)
+            // ConcatAdapter's first row is the toolbar and guide, not a movie.
+            val index = first - 1
+            val ticket = tickets.getOrNull(index)
+            return ListPosition(model.month.takeIf { model.route == "month" }, ticket?.id, index, layout.getDecoratedTop(card) - layout.paddingTop)
         }
         fun revealIncoming() {
             val index = tickets.indexOfFirst { it.id in incoming }
             incoming.clear()
             arrivals?.isVisible = false
-            if (index >= 0) manager?.scrollToPositionWithOffset(index, 0)
+            if (index >= 0) manager?.scrollToPositionWithOffset(index + 1, 0)
         }
         fun submitTickets(value: List<Ticket>, preference: String?, options: JournalQuery) {
-            if (tickets == value && coverPreference == preference && options == filter && list == journal.list) {
+            if (tickets == value && coverPreference == preference && options == filter && layout == journal.layout) {
                 paintSelection()
                 return
             }
@@ -763,24 +825,47 @@ class MainActivity : AppCompatActivity() {
             val added = if (sameFilter && previous.isNotEmpty()) ids - previous else emptySet()
             if (!sameFilter) incoming.clear()
             incoming.retainAll(ids)
-            val reading = anchor != null && (anchor.index > 0 || anchor.offset < -dp(80))
-            if (reading) incoming.addAll(added)
-            fadeIn = if (reading) emptySet() else added
+            val awayFromTop = anchor != null && (anchor.index >= 0 || anchor.offset < -dp(80))
+            if (!sameFilter || tickets.size > value.size) {
+                reading = false
+                updateBottomBar(account != null)
+            }
+            if (awayFromTop) incoming.addAll(added)
+            fadeIn = if (awayFromTop) emptySet() else added
             arrivals?.apply { isVisible = incoming.isNotEmpty(); text = getString(R.string.incoming_tickets, incoming.size) }
-            if (list != journal.list) {
-                list = journal.list
+            if (layout != journal.layout) {
+                layout = journal.layout
                 val width = ticketGrid?.width ?: 0
-                val minimum = dp((156 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
-                manager?.spanCount = if (list) 1 else (width / minimum).coerceIn(1, 4)
+                if (width > 0) manager?.spanCount = libraryColumns(width)
                 ticketGrid?.invalidateItemDecorations()
             }
             tickets = value; coverPreference = preference; filter = options
             notifyDataSetChanged()
-            if (anchor != null && tickets.isNotEmpty() && (reading || model.listPosition != null)) {
+            if (anchor != null && tickets.isNotEmpty() && (awayFromTop || model.listPosition != null)) {
                 val index = tickets.indexOfFirst { it.id == anchor.id }
-                manager?.scrollToPositionWithOffset(if (index < 0) minOf(anchor.index, tickets.lastIndex) else index, anchor.offset)
+                val target = if (index < 0) minOf(anchor.index, tickets.lastIndex) else index
+                restorePosition(target + 1, anchor.offset, options)
             } else if (!sameFilter) manager?.scrollToPositionWithOffset(0, 0)
             if (tickets.isNotEmpty()) model.listPosition = null
+        }
+        private fun restorePosition(position: Int, offset: Int, query: JournalQuery) {
+            val grid = ticketGrid ?: return
+            val manager = manager ?: return
+            // StaggeredGridLayoutManager 1.2.1 ignores span offsets with no current children.
+            // Anchor the row first, then apply its partial scroll once its dimensions are known.
+            if (manager.childCount > 0 || offset == 0) {
+                manager.scrollToPositionWithOffset(position, offset)
+                return
+            }
+            val id = tickets.getOrNull(position - 1)?.id
+            manager.scrollToPositionWithOffset(position, 0)
+            grid.doOnNextLayout {
+                if (grid !== ticketGrid || grid.scrollState != RecyclerView.SCROLL_STATE_IDLE ||
+                    query != filter || tickets.getOrNull(position - 1)?.id != id) return@doOnNextLayout
+                val child = manager.findViewByPosition(position) ?: return@doOnNextLayout
+                val top = manager.getDecoratedTop(child) - manager.paddingTop
+                grid.scrollBy(0, top - offset.coerceAtLeast(1 - child.height))
+            }
         }
         fun retryFailedImages() {
             bound.filter { it.box.isAttachedToWindow }.forEach { holder ->
@@ -789,11 +874,11 @@ class MainActivity : AppCompatActivity() {
         }
         inner class Holder(
             val box: LinearLayout, val image: ImageView, val title: TextView, val caption: TextView,
-            val date: TextView, val meta: TextView, val badge: ImageView,
+            val date: TextView, val cinema: TextView, val meta: TextView, val badge: ImageView, val original: TextView,
         ) : RecyclerView.ViewHolder(box) {
             var ticketId: String? = null
             var description = ""
-            val presenter = MediaPresenter(controller, imageExecutor, image, caption, compact = true)
+            val presenter = MediaPresenter(controller, imageExecutor, image, caption, compact = true, maxEdge = THUMBNAIL_EDGE)
             fun paint() {
                 val selected = ticketId in selection.ids
                 if (badge.isVisible != selection.active || box.isSelected != selected) {
@@ -801,8 +886,8 @@ class MainActivity : AppCompatActivity() {
                     badge.isVisible = selection.active
                     badge.background = pill(if (selected) R.color.mv_primary else R.color.mv_panel, R.color.mv_line)
                     badge.setImageResource(if (selected) R.drawable.ic_check else 0)
-                    box.background = rounded(if (selected) R.color.mv_tint else R.color.mv_panel, Radius.IMAGE,
-                        if (selected) R.color.mv_primary else R.color.mv_line)
+                    box.background = rounded(if (selected) R.color.mv_tint else R.color.mv_background,
+                        Radius.THUMBNAIL, if (selected) R.color.mv_primary else null)
                 }
                 box.contentDescription = if (selection.active) {
                     (if (selected) "取消选择" else "选择") + title.text
@@ -810,39 +895,55 @@ class MainActivity : AppCompatActivity() {
             }
         }
         fun paintSelection() = bound.forEach { it.paint() }
-        override fun getItemViewType(position: Int) = if (list) 1 else 0
+        override fun getItemViewType(position: Int) = layout.ordinal
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val line = viewType == 1
+            val line = viewType == JournalLayout.LIST.ordinal
+            val compact = viewType == JournalLayout.COMPACT.ordinal
             val box = (if (line) row() else column()).apply {
                 isFocusable = true; isClickable = true; foreground = ripple()
-                background = rounded(R.color.mv_panel, Radius.IMAGE, R.color.mv_line)
+                background = rounded(R.color.mv_background, Radius.THUMBNAIL)
                 clipToOutline = true
             }
             val image = if (line) ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                else TicketCoverView(this@MainActivity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                else TicketCoverView(this@MainActivity).apply {
+                    scaleType = if (compact) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                    setRatio(3, 4)
+                }
             image.setBackgroundColor(getColor(R.color.mv_soft))
             val badge = ImageView(this@MainActivity).apply {
                 isVisible = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setColorFilter(getColor(R.color.mv_on_primary))
                 setPadding(dp(Space.XS), dp(Space.XS), dp(Space.XS), dp(Space.XS))
             }
+            val original = label("原票", Type.Caption, R.color.mv_photo).apply {
+                background = rounded(R.color.mv_shade, Radius.PHOTO)
+                setPadding(dp(Space.XS), 0, dp(Space.XS), 0)
+            }
             val cover = FrameLayout(this@MainActivity).apply {
+                background = rounded(R.color.mv_soft, Radius.THUMBNAIL)
+                clipToOutline = true
                 addView(image, FrameLayout.LayoutParams(-1, if (line) -1 else -2))
+                addView(original, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START)
+                    .apply { marginStart = dp(Space.XS); bottomMargin = dp(Space.XS) })
                 addView(badge, FrameLayout.LayoutParams(dp(Size.ICON), dp(Size.ICON), Gravity.TOP or Gravity.END)
                     .apply { marginEnd = dp(Space.S); topMargin = dp(Space.S) })
             }
             box.addView(cover, if (line) LinearLayout.LayoutParams(dp(Size.LIST_COVER), dp(Size.LIST_HEIGHT))
                 else LinearLayout.LayoutParams(-1, -2))
-            val title = label("", Type.Subtitle).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+            val title = label("", if (compact) Type.CoverTitle else Type.Subtitle).apply {
+                maxLines = if (compact) 1 else 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
             fun secondaryLabel() = label("", Type.Caption, R.color.mv_muted)
             val date = secondaryLabel(); val caption = secondaryLabel(); val meta = secondaryLabel()
+            val cinema = secondaryLabel().apply { if (!line) singleLine() }
             val data = column().apply {
-                setPadding(dp(Space.M), dp(Space.S), dp(Space.M), dp(Space.M))
-                add(title); add(meta, Space.XS); add(date, Space.XS); add(caption, Space.XS)
+                setPadding(if (line) dp(Space.M) else dp(Space.XS), dp(Space.XS), dp(Space.XS), dp(Space.XS))
+                add(title); add(cinema); add(meta); add(date); add(caption, Space.XS)
             }
             box.addView(data, if (line) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2))
             box.layoutParams = RecyclerView.LayoutParams(-1, -2)
-            return Holder(box, image, title, caption, date, meta, badge)
+            return Holder(box, image, title, caption, date, cinema, meta, badge, original)
         }
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val ticket = tickets[position]; bound.add(holder)
@@ -861,17 +962,27 @@ class MainActivity : AppCompatActivity() {
             holder.image.contentDescription = holder.title.text.toString() + "封面"
             val cover = ticket.coverFor(coverPreference)
             if (cover == null) (holder.image as? TicketCoverView)?.setRatio(3, 4)
+            val line = layout == JournalLayout.LIST
+            holder.original.isVisible = !line && ticket.processingStatus == "no_match"
             holder.date.text = ticket.fields.showtime.take(10).replace('-', '.').ifBlank { "日期待补充" }
+            holder.cinema.text = if (line || !filter?.text.isNullOrBlank()) ticket.fields.cinema else ""
+            holder.cinema.isVisible = holder.cinema.text.isNotBlank()
             holder.meta.text = listOf(
-                ticket.fields.cinema,
-                if (ticket.note.isBlank()) "" else "有备注",
-                if (ticket.processingStatus in listOf("ready", "not_started")) "" else Presentation.processing(ticket.processingStatus),
+                if (line) listOf(ticket.fields.hall, ticket.fields.seat).filter { it.isNotBlank() }.joinToString(" · ") else "",
+                if (line && ticket.note.isNotBlank()) "有备注" else "",
+                if (ticket.processingStatus in listOf("ready", "not_started") || holder.original.isVisible) ""
+                else Presentation.processing(ticket.processingStatus),
                 if (ticket.original.cloudStatus == "saved") "" else "原票尚未云存",
                 if (ticket.poster != null && ticket.poster.cloudStatus != "saved") "海报尚未云存" else "",
             ).filter { it.isNotBlank() }.joinToString(" · ")
             holder.meta.isVisible = holder.meta.text.isNotBlank()
+            holder.title.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0,
+                if (!line && ticket.note.isNotBlank()) R.drawable.ic_note else 0, 0)
             holder.description = "打开" + holder.title.text + "详情"
-            ViewCompat.setStateDescription(holder.box, listOf(holder.date.text, holder.meta.text).filter { it.isNotBlank() }.joinToString("，"))
+            ViewCompat.setStateDescription(holder.box, listOf(holder.date.text, holder.cinema.text, holder.meta.text,
+                if (!line && ticket.note.isNotBlank()) "有备注" else "",
+                if (holder.original.isVisible) "未找到海报，显示原票" else ""
+            ).filter { it.isNotBlank() }.joinToString("，"))
             holder.box.setOnClickListener {
                 if (selection.active) {
                     if (!selection.toggle(ticket.id)) selectionLimit()
@@ -882,7 +993,12 @@ class MainActivity : AppCompatActivity() {
                 if (selection.active) {
                     if (!selection.extend(ticket.id, tickets)) selectionLimit()
                     updateSelection()
-                } else confirmDeletion(listOf(ticket))
+                } else {
+                    libraryActions?.hideKeyboard()
+                    selection.start()
+                    selection.toggle(ticket.id)
+                    updateSelection()
+                }
                 true
             }
             holder.paint()
@@ -1131,17 +1247,31 @@ class MainActivity : AppCompatActivity() {
             return
         }
         body.add(pageTitle(if (draft.ticketId == null) "录入电影票" else "编辑电影票"), Space.S)
-        body.add(label("请选择原票照片。以下信息均为选填，自动识别会保留手动修改。", color = R.color.mv_muted), Space.S)
-        editorPhoto = picture(body, "待保存的原票照片", top = Space.XL)
-        editorPhotoButton = action("选择或替换原票照片") {
+        val help = if (draft.ticketId != null) "可以更换照片，手动修改的内容会保留。"
+            else if (state.capabilities?.processing == true) "选好原票即可保存。自动识别时会保留手动填写的内容。"
+            else "选好原票即可保存，以下信息均为选填。"
+        body.add(label(help, Type.Label, R.color.mv_muted), Space.S)
+        val preview = column().also { body.add(it); editorPreview = it }
+        editorPhoto = picture(preview, "待保存的原票照片", top = Space.M)
+        editorPhotoButton = action("选择原票照片") {
             model.updatePickerOpen = true; updateInstallGuard()
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
             .apply { setIconResource(R.drawable.ic_image); iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START }.also { body.add(it, Space.M) }
         fun fieldName(name: String) = label(name, Type.Label, R.color.mv_muted)
+        val paired = resources.configuration.run { screenWidthDp >= 350 && fontScale <= 1.25f }
+        val pair = row()
         editorFields = listOf("片名", "影院", "影厅", "座位").mapIndexed { index, name ->
-            body.add(fieldName(name), if (index == 0) Space.XL else Space.L)
-            input(name, if (index == 0) 120 else 200).also { field -> body.add(field, Space.S); field.doAfterTextChanged { if (!updatingFields) saveFields() } }
+            val field = input(name, if (index == 0) 120 else 200)
+            field.doAfterTextChanged { if (!updatingFields) saveFields() }
+            val block = column().apply { add(fieldName(name)); add(field, Space.XS) }
+            if (paired && index >= 2) {
+                if (index == 2) body.add(pair, Space.M)
+                pair.addView(block, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index == 3) marginStart = dp(Space.M)
+                })
+            } else body.add(block, Space.M)
+            field
         }
         val dateHeader = row().apply {
             addView(fieldName("放映时间"), LinearLayout.LayoutParams(0, -2, 1f))
@@ -1227,7 +1357,12 @@ class MainActivity : AppCompatActivity() {
         updatingFields = false; editorDateValue = draft.fields.showtime
         editorDate?.text = draft.fields.showtime.replace('T', ' ').ifBlank { "选择日期和时间" }
         editorDate?.isEnabled = !draft.pendingConfirmation && state.busy.isBlank()
-        editorPhotoButton?.isEnabled = !draft.pendingConfirmation && state.busy.isBlank()
+        val hasPreview = draft.hasPhoto || draft.ticketId != null
+        editorPreview?.isVisible = hasPreview
+        editorPhotoButton?.apply {
+            text = if (hasPreview) "更换原票照片" else "选择原票照片"
+            isEnabled = !locked
+        }
         editorSave?.isEnabled = state.busy.isBlank() && value == draft.note && (draft.pendingConfirmation ||
             !missing && !tooLong && !conflict && (draft.hasPhoto || draft.ticketId != null) &&
                 (!model.noteOnly || draft.note.trim() != draft.initialNote))
@@ -1359,7 +1494,7 @@ class MainActivity : AppCompatActivity() {
         addCoverNotice(body)
         if (state.tickets.isEmpty()) body.add(label(if (state.ready) "还没有电影票。录入后，这里会显示最近添加和按月回看。" else "正在同步票夹…", color = R.color.mv_muted), Space.XL)
         else {
-            body.addWrapped(sectionLink("最近添加") { model.libraryQuery = ""; model.librarySort = 0; model.filter = JournalFilter.ALL; model.listPosition = null; navigate("library") }, Space.L)
+            body.addWrapped(sectionLink("最近添加") { model.searching = false; model.libraryQuery = ""; model.librarySort = 0; model.filter = JournalFilter.ALL; model.listPosition = null; navigate("library") }, Space.L)
             val strip = row().apply { gravity = Gravity.TOP; setPadding(dp(Space.PAGE), 0, dp(Space.PAGE), 0) }
             val recent = state.tickets.take(RECENT_LIMIT)
             recent.forEachIndexed { index, ticket ->
@@ -1392,7 +1527,7 @@ class MainActivity : AppCompatActivity() {
         val notes = state.tickets.filter { it.note.isNotBlank() }.sortedByDescending { it.updatedAt }
         if (notes.isNotEmpty()) {
             body.addWrapped(sectionLink("观影随笔") {
-                model.libraryQuery = ""; model.filter = JournalFilter.NOTES; model.listPosition = null
+                model.searching = false; model.libraryQuery = ""; model.filter = JournalFilter.NOTES; model.listPosition = null
                 navigate("library")
             }, Space.XL)
             notes.take(3).forEach { ticket ->
@@ -1406,7 +1541,12 @@ class MainActivity : AppCompatActivity() {
         }
         body.add(panel().apply {
             setPadding(dp(Space.L), dp(Space.XS), dp(Space.L), dp(Space.XS))
-            add(listRow(R.drawable.ic_guide, "新手教学") { journal.step = 0; navigate("library") })
+            add(listRow(R.drawable.ic_guide, "新手教学") {
+                model.searching = false; model.libraryQuery = ""; model.listPosition = null
+                model.filter = JournalFilter.ALL; model.librarySort = 0
+                journal.step = 0
+                navigate("library")
+            })
             addDivider()
             add(listRow(R.drawable.ic_person, "账户与登录") { navigate("account") })
             addDivider()

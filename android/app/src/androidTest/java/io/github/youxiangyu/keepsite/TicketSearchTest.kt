@@ -1,11 +1,13 @@
 package io.github.youxiangyu.keepsite
 
 import android.os.Build
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.swipeUp
 import androidx.test.espresso.action.ViewActions.replaceText
@@ -13,6 +15,7 @@ import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.espresso.matcher.ViewMatchers.withHint
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,12 +69,15 @@ class TicketSearchTest {
             val scenario = try { ActivityScenario.launch(MainActivity::class.java) }
             finally { if (Build.VERSION.SDK_INT >= 29) instrumentation.uiAutomation.dropShellPermissionIdentity() }
             scenario.use {
+                onView(withContentDescription("搜索电影票")).perform(click())
                 val search = onView(withHint("搜索电影票"))
                 val list = onView(isAssignableFrom(RecyclerView::class.java))
                 fun assertCount(expected: Int) {
                     list.check { view, error ->
                         if (error != null) throw error
-                        assertEquals(expected, (view as RecyclerView).adapter?.itemCount)
+                        val sections = ((view as RecyclerView).adapter as ConcatAdapter).adapters
+                        assertEquals(1, sections[0].itemCount)
+                        assertEquals(expected, sections[1].itemCount)
                     }
                 }
                 for (query in listOf("星穿", "xingjichuanyue", "xjcy", "cqyy", "穿越 重庆")) {

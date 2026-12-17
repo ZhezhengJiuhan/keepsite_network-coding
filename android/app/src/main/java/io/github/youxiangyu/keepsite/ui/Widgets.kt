@@ -151,19 +151,6 @@ fun Context.avatar(name: String): TextView = label(name.trim().take(1).uppercase
 }
 fun TextView.singleLine() { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
 
-/** Leave room for the ticket grid even with onboarding, a short landscape viewport or larger text. */
-class JournalHeaderScroll(context: Context) : android.widget.ScrollView(context) {
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            return
-        }
-        val available = View.MeasureSpec.getSize(heightMeasureSpec)
-        val limit = (available * .58f).toInt().coerceAtLeast(context.dp(Size.TOUCH))
-        super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
-    }
-}
-
 class BoundedColumn(context: Context) : LinearLayout(context) {
     var maxWidth = Int.MAX_VALUE
     init { orientation = VERTICAL }
