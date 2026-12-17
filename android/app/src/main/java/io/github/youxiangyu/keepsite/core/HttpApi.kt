@@ -35,7 +35,7 @@ class HttpApi(val origin: String, private val secrets: SecretStore) : Closeable 
     // A server may close an idle pooled socket while the app is in the background.
     // Only idempotent reads may recover that connection within the existing call timeout.
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
-    private val coverReadClient = readClient.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+    private val accountReadClient = readClient.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
     private val mediaClient = readClient.newBuilder().build()
 
     init {
@@ -136,7 +136,7 @@ class HttpApi(val origin: String, private val secrets: SecretStore) : Closeable 
         }.build()
         try {
             val transport = when {
-                method == "GET" && path == "/api/account/cover-preference" -> coverReadClient
+                method == "GET" && path.startsWith("/api/account/") -> accountReadClient
                 method == "GET" -> readClient
                 path == "/api/media" -> client.newBuilder().callTimeout(120, TimeUnit.SECONDS).build()
                 else -> client

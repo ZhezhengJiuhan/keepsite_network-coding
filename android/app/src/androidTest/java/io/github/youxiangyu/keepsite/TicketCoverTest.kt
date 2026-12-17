@@ -33,7 +33,7 @@ class TicketCoverTest {
         val poster = photo.copy(assetId = "poster", sha256 = "b".repeat(64), width = 1, height = 4)
         val ticket = Ticket("ticket", TicketFields(title = "封面测试"), emptyMap(), 1, 1, 1, 1,
             photo, poster, "ready", null, "operation")
-        var state = AppState(session = Session(userId = "cover-test"), ready = true,
+        var state = AppState(session = Session(userId = "cover-test-" + System.nanoTime()), ready = true,
             tickets = listOf(ticket), coverPreferenceError = "封面设置未能读取")
         var publish: ((AppState) -> Unit)? = null
         val loaded = mutableListOf<MediaRef>()
@@ -81,6 +81,7 @@ class TicketCoverTest {
             val scenario = try { ActivityScenario.launch(MainActivity::class.java) }
             finally { if (Build.VERSION.SDK_INT >= 29) instrumentation.uiAutomation.dropShellPermissionIdentity() }
             scenario.use {
+                onView(withText("跳过教学")).perform(click())
                 onView(withContentDescription("搜索电影票")).perform(click())
                 onView(withHint("搜索电影票")).check(matches(isDisplayed()))
                 onView(withContentDescription("退出搜索")).perform(click())

@@ -8,8 +8,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
-import androidx.test.espresso.action.ViewActions.swipeUp
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
@@ -40,7 +38,7 @@ class TicketSearchTest {
     )
 
     @Test fun filtersMainActivityLibraryWithAnInMemoryAccount() {
-        val state = AppState(session = Session(userId = "search-test"), ready = true, tickets = listOf(
+        val state = AppState(session = Session(userId = "search-test-" + System.nanoTime()), ready = true, tickets = listOf(
             ticket("沙丘Ⅱ", "万达 IMAX"), ticket("星际穿越", "重庆影院"),
         ))
         // Deny unexpected controller operations. No repository, account credentials or network is used for tickets.
@@ -69,7 +67,9 @@ class TicketSearchTest {
             val scenario = try { ActivityScenario.launch(MainActivity::class.java) }
             finally { if (Build.VERSION.SDK_INT >= 29) instrumentation.uiAutomation.dropShellPermissionIdentity() }
             scenario.use {
+                onView(withText("跳过教学")).perform(click())
                 onView(withContentDescription("搜索电影票")).perform(click())
+                awaitIme(scenario, true)
                 val search = onView(withHint("搜索电影票"))
                 val list = onView(isAssignableFrom(RecyclerView::class.java))
                 fun assertCount(expected: Int) {
@@ -81,24 +81,28 @@ class TicketSearchTest {
                     }
                 }
                 for (query in listOf("星穿", "xingjichuanyue", "xjcy", "cqyy", "穿越 重庆")) {
-                    search.perform(replaceText(query), closeSoftKeyboard())
+                    search.perform(replaceText(query))
+                    closeIme(scenario)
                     assertCount(1)
                     onView(withText("星际穿越")).check(matches(isDisplayed()))
                     onView(withText("沙丘Ⅱ")).check(doesNotExist())
                 }
                 for (query in listOf("Ⅱ", "wd-IMAX")) {
-                    search.perform(replaceText(query), closeSoftKeyboard())
+                    search.perform(replaceText(query))
+                    closeIme(scenario)
                     assertCount(1)
                     onView(withText("沙丘Ⅱ")).check(matches(isDisplayed()))
                     onView(withText("星际穿越")).check(doesNotExist())
                 }
-                search.perform(replaceText("不存在"), closeSoftKeyboard())
+                search.perform(replaceText("不存在"))
+                closeIme(scenario)
                 assertCount(0)
                 onView(withText("没有匹配的电影票")).check(matches(isDisplayed()))
-                search.perform(replaceText(""), closeSoftKeyboard())
+                search.perform(replaceText(""))
+                closeIme(scenario)
                 assertCount(2)
                 onView(withText("星际穿越")).check(matches(isDisplayed()))
-                list.perform(swipeUp())
+                list.perform(browseWall(up = true))
                 onView(withText("沙丘Ⅱ")).check(matches(isDisplayed()))
             }
         } finally {

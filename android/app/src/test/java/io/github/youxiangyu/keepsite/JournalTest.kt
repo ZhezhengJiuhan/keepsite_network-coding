@@ -94,6 +94,73 @@ class JournalTest {
         assertNull(Wire.session(data).guestExpiresAt)
     }
 
+    @Test fun scopedDeletionBindsTheCatalogVersionToRequestAndRetryIdentity() {
+        val pair = listOf(ticket(1), ticket(2))
+        for (items in listOf(pair.take(1), pair)) {
+            val plain = TicketCommand.delete(items)
+            val scoped = TicketCommand.delete(items, "catalog-v1")
+            assertFalse(plain.body("plain").has("expectedCollectionVersion"))
+            assertEquals("catalog-v1", scoped.body("scoped").getString("expectedCollectionVersion"))
+            assertEquals(scoped.key, TicketCommand.delete(items.reversed(), "catalog-v1").key)
+            assertNotEquals(scoped.key, TicketCommand.delete(items, "catalog-v2").key)
+            assertNotEquals(plain.key, scoped.key)
+            assertEquals(plain.method, scoped.method)
+            assertEquals(plain.path, scoped.path)
+            for (invalid in listOf("", "abc:xyz", "abc@xyz", "a".repeat(121))) {
+                assertThrows(IllegalArgumentException::class.java) { TicketCommand.delete(items, invalid) }
+            }
+        }
+        assertFalse(TicketCommand.process("ticket").body("process").has("expectedCollectionVersion"))
+    }
+
+    @Test fun ticketActionsRecheckOriginalUserAfterRefreshEvenForIdenticalTicketAndEpoch() {
+        val shared = ticket(1).copy(version = 9)
+        val owner = "alice"
+        val epoch = 27L
+        val before = AppState(session = Session(userId = owner), ready = true, tickets = listOf(shared),
+            catalog = TicketCatalog(owner, "v1"))
+        val replaced = before.copy(session = Session(userId = "bob"), catalog = TicketCatalog("bob", "v1"))
+        assertEquals(before.tickets, replaced.tickets)
+        var live = before
+        var accountId = owner
+        fun allowed() = live.ticketActionGate(owner, accountId, true, epoch, epoch) == TicketActionGate.ALLOW
+        assertTrue(allowed())
+        live = replaced
+        assertFalse("Published session changed before the queue ran", allowed())
+        accountId = "bob"
+        assertFalse("Neither deletion nor recognition may use the other user's cookie", allowed())
+        live = before
+        assertFalse("Account cache and visible session disagree", allowed())
+        accountId = owner
+        assertTrue(allowed())
+        assertEquals(TicketActionGate.REJECT, before.ticketActionGate(owner, owner, false, epoch, epoch))
+        assertEquals(TicketActionGate.RECHECK, before.copy(ready = false).ticketActionGate(owner, owner, true, epoch, epoch))
+        assertEquals(TicketActionGate.RECHECK, before.ticketActionGate(owner, owner, true, epoch, null))
+        assertEquals(TicketActionGate.RECHECK, before.ticketActionGate(owner, owner, true, epoch, epoch - 1))
+        val editing = before.copy(draft = DraftView(null, TicketFields(), false, "", "orig", "upload"))
+        assertEquals(TicketActionGate.ALLOW, editing.ticketActionGate(owner, owner, true, epoch, epoch, "orig"))
+        assertEquals(TicketActionGate.REJECT, editing.ticketActionGate(owner, owner, true, epoch, epoch, "replaced"))
+        assertEquals(TicketActionGate.REJECT, before.ticketActionGate(owner, owner, true, epoch, epoch, "orig"))
+        assertEquals(TicketActionGate.REJECT, editing.copy(session = Session(userId = "bob"))
+            .ticketActionGate(owner, "bob", true, epoch, epoch, "orig"))
+        assertEquals("An invalidated collection must not suppress 412 feedback", TicketActionGate.ALLOW,
+            before.copy(catalog = null, catalogError = "重新核对").ticketActionGate(owner, owner, true, epoch, epoch))
+    }
+
+    @Test fun returningOfflineRequiresAnotherConfirmationButPendingLocalEditsSurviveRotation() {
+        val draft = DraftView(null, TicketFields(), false, "", "active", "upload")
+        val state = AppState(session = Session(userId = "u"), draft = draft)
+        assertEquals(TicketActionGate.RECHECK, state.ticketActionGate("u", "u", true, 2, 1, "active"))
+        assertEquals(TicketActionGate.RECHECK, state.ticketActionGate("u", "u", true, 2, 2, "active"))
+        assertEquals(TicketActionGate.REJECT, state.ticketActionGate("u", "u", true, 2, 1, "old"))
+        assertEquals(TicketActionGate.REJECT, state.ticketActionGate("other", "u", true, 2, 1, "active"))
+        assertEquals(TicketActionGate.ALLOW, state.copy(ready = true).ticketActionGate("u", "u", true, 2, 2, "active"))
+        assertTrue(state.acceptsLocalEdit("u", "active"))
+        assertFalse(state.acceptsLocalEdit("u", "old"))
+        assertFalse(state.acceptsLocalEdit("other", "active"))
+        assertFalse(state.copy(draft = draft.copy(pendingConfirmation = true)).acceptsLocalEdit("u", "active"))
+    }
+
     @Test fun annotationCountsUnicodeAndConflictReleasesPendingWrite() {
         val value = "🌙".repeat(500)
         assertEquals(value, Wire.note(JSONObject().put("note", value), "note"))

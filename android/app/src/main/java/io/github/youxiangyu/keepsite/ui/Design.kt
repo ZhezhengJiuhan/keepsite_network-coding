@@ -41,6 +41,10 @@ object Design {
         const val SHEET = 22
     }
     object Size {
+        const val BOTTOM_SPACE = 84
+        const val WHEEL_STEP = 96
+        const val WHEEL_HEIGHT = 48
+        const val EDGE_GUARD = 24
         const val TOUCH = 48
         const val SEARCH = 48
         const val INPUT = 52
@@ -51,7 +55,7 @@ object Design {
         const val NAV_ITEM = 56
         const val LIST_COVER = 76
         const val LIST_HEIGHT = 96
-        const val BRAND_ICON = 28
+        const val BRAND_ICON = 34
         const val BACKDROP_EDGE = 72
         const val ALBUM_SHORT = 118
         const val CHART = 52

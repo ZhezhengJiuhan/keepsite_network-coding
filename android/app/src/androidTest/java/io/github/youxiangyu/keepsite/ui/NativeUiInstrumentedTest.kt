@@ -97,7 +97,10 @@ class NativeUiInstrumentedTest {
             if (::controller.isInitialized && controller.snapshot().session?.authenticated == true) {
                 foregroundFixtureActivity()
                 if (controller.snapshot().draft?.pendingConfirmation == false) {
-                    scenario.onActivity { controller.discardDraft() }
+                    scenario.onActivity {
+                        val state = controller.snapshot()
+                        controller.discardDraft(requireNotNull(state.session?.userId), requireNotNull(state.draft).operationId)
+                    }
                     await { controller.snapshot().draft == null }
                 }
                 scenario.onActivity { controller.logout() }
@@ -132,7 +135,10 @@ class NativeUiInstrumentedTest {
         }
         assertTrue("Real fixture login failed: ${controller.snapshot().error}", controller.snapshot().session?.authenticated == true && controller.snapshot().ready)
         if (controller.snapshot().draft != null) {
-            scenario.onActivity { controller.discardDraft() }
+            scenario.onActivity {
+                val state = controller.snapshot()
+                controller.discardDraft(requireNotNull(state.session?.userId), requireNotNull(state.draft).operationId)
+            }
             await { controller.snapshot().draft == null }
         }
     }
@@ -295,7 +301,10 @@ class NativeUiInstrumentedTest {
                 // Leave the image-bearing pages to release their leases before evicting the account cache.
                 onView(withContentDescription("我的")).perform(click())
                 onView(withText("同步与设备")).perform(scrollTo(), click())
-                scenario.onActivity { controller.setPeerEnabled(false); controller.clearCache() }
+                scenario.onActivity {
+                    controller.setPeerEnabled(false)
+                    controller.clearCache(requireNotNull(controller.snapshot().session?.userId))
+                }
                 await { controller.snapshot().busy.isBlank() && controller.snapshot().cache.files == 0 }
                 assertEquals("", controller.snapshot().cache.error)
                 try {

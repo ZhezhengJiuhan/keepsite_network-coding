@@ -36,22 +36,18 @@ internal class LibraryActions(
     private val backgroundPicker: () -> Unit,
     private val refresh: () -> Unit,
     private val begin: () -> Unit,
+    private val inbox: () -> Unit,
+    private val shuffle: () -> Unit,
+    private val toTop: () -> Unit,
 ) {
     private val journal = model.journal
     private val selection = model.selection
-    private val wide = context.resources.configuration.run { screenWidthDp >= 600 && fontScale <= 1.2f }
     private val heading = context.row()
     private val searchRow = context.row()
     private val results = context.row()
     private val count = context.label("", Type.Label, R.color.mv_muted)
     private val resultCount = context.label("", Type.Caption, R.color.mv_muted)
     private val selected = context.label("", Type.Label, R.color.mv_accent)
-    private val guide = context.column().apply {
-        background = context.rounded(R.color.mv_soft, Radius.CONTROL)
-        setPadding(context.dp(Space.M), context.dp(Space.S), context.dp(Space.M), 0)
-    }
-    private var lessonState: List<Any?>? = null
-    private var guideReady = false
     private var keyboard = false
     private var hasResults = false
     private var selectAction: android.widget.Button? = null
@@ -62,14 +58,77 @@ internal class LibraryActions(
         setText(model.libraryQuery)
         setSelection(text.length)
     }
+    private val focusSearch = Runnable {
+        if (model.searching && search.isShown && search.requestFocus() && !keyboard) {
+            WindowCompat.getInsetsController(context.window, search).show(WindowInsetsCompat.Type.ime())
+        }
+    }
+    private val options = context.iconAction(R.drawable.ic_sliders, "票夹选项", ::showOptions)
+    private val foldedOptions = context.iconAction(R.drawable.ic_sliders, "更多票夹选项", ::showOptions)
+    private val rail = JournalTimeline(context, false, ::jump)
+    private val dial = JournalTimeline(context, true, ::jump)
+    private fun scopeButton() = compact("").apply {
+        setIconResource(R.drawable.ic_close)
+        singleLine()
+        setOnClickListener {
+            selection.cancel()
+            model.scope = LibraryScope.All
+            model.listPosition = null
+            update()
+            toTop()
+        }
+    }
+    private val scopeLabel = scopeButton()
+    private val foldedScope = scopeButton()
     private val clearFilter = compact("").apply {
         setIconResource(R.drawable.ic_close)
         setOnClickListener { model.filter = JournalFilter.ALL; selection.cancel(); update() }
     }
-    private val options = context.iconAction(R.drawable.ic_sliders, "票夹选项", ::showOptions)
+    private val error = context.label("", Type.Caption, R.color.mv_error)
+    private val catalogStatus = context.row().apply {
+        flex(error)
+        addView(compact("重试").apply { setOnClickListener { model.controller.refreshCatalog() } })
+    }
+    private var lastTickets: List<Ticket>? = null
+    private var lastPeriod: String? = null
+    private var slots: List<PeriodTab> = emptyList()
+    private var collapsed = false
+    private var fileEnabled = false
 
-    val shuffle = context.iconAction(R.drawable.ic_shuffle, "随机回看") {}
-    val searchShuffle = context.iconAction(R.drawable.ic_shuffle, "从搜索结果随机回看") { shuffle.performClick() }
+    val density = context.iconAction(R.drawable.ic_journal_layout, "切换到紧凑视图") {
+        journal.changeLayout(if (journal.layout == JournalLayout.LARGE) JournalLayout.COMPACT else JournalLayout.LARGE)
+        update()
+    }
+    val prompt = context.row().apply {
+        minimumHeight = context.dp(Size.TOUCH)
+        isFocusable = true
+        contentDescription = "搜索电影票"
+        setOnClickListener { openSearch() }
+        val inner = context.row().apply {
+            background = context.pill(R.color.mv_soft, R.color.mv_line)
+            setPadding(context.dp(Space.M), 0, context.dp(Space.M), 0)
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_search)
+                setColorFilter(context.getColor(R.color.mv_muted))
+            }, LinearLayout.LayoutParams(context.dp(Size.INDICATOR), context.dp(Size.INDICATOR)))
+            flex(context.label("片名、影院或拼音", Type.Label, R.color.mv_muted).apply {
+                singleLine()
+                setPadding(context.dp(Space.S), 0, 0, 0)
+            })
+        }
+        addView(inner, LinearLayout.LayoutParams(-1, context.dp(Size.SEARCH - Space.S)))
+    }
+    val sticky = context.row().apply {
+        isVisible = false
+        isClickable = true
+        setBackgroundColor(context.getColor(R.color.mv_background))
+        setPadding(context.dp(Space.M), 0, context.dp(Space.XS), 0)
+        elevation = context.dp(2).toFloat()
+        flex(dial)
+        flex(foldedScope)
+        tool(foldedOptions)
+        tool(context.iconAction(R.drawable.ic_search, "展开搜索", ::openSearch))
+    }
     val reviewDay = compact("选择日期")
     val guest = compact("").apply {
         isVisible = false
@@ -77,12 +136,14 @@ internal class LibraryActions(
     }
     val cancel = compact("取消")
     val all = compact("全选")
+    val file = context.iconAction(R.drawable.ic_journal_album, "加入收藏夹") {}
     val delete = compact("删除").apply { setTextColor(context.getColor(R.color.mv_error)) }
     val tray = context.row().apply {
         minimumHeight = context.dp(Size.NAV_ITEM)
         addView(cancel)
         flex(selected)
         addView(all)
+        tool(file)
         addView(delete)
     }
 
@@ -97,21 +158,14 @@ internal class LibraryActions(
     fun attach(parent: LinearLayout) = with(context) {
         if (month == null) {
             heading.addView(ImageView(context).apply {
-                setImageResource(R.mipmap.ic_launcher)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(Size.BRAND_ICON), dp(Size.BRAND_ICON)).apply { marginEnd = dp(Space.S) })
-            heading.addView(label("电影", Type.Title, heading = true))
-            count.setPadding(dp(Space.S), 0, 0, 0)
-            heading.flex(count)
-            if (wide) heading.addView(guest)
-            heading.tool(shuffle)
-            heading.tool(iconAction(R.drawable.ic_search, "搜索电影票") {
-                if (selection.active) selection.cancel()
-                model.searching = true
-                update()
-                search.requestFocus()
-                WindowCompat.getInsetsController(window, search).show(WindowInsetsCompat.Type.ime())
-            })
+                setImageResource(R.drawable.keepsite_k)
+                background = rounded(R.color.mv_soft, Radius.THUMBNAIL)
+                clipToOutline = true
+                contentDescription = "keepsite"
+            }, LinearLayout.LayoutParams(dp(Size.BRAND_ICON), dp(Size.BRAND_ICON)).apply { marginEnd = dp(Space.M) })
+            heading.flex(prompt)
+            heading.tool(density)
+            heading.tool(iconAction(R.drawable.ic_journal_mail, "站内信", inbox))
             searchRow.tool(iconAction(R.drawable.ic_chevron_left, "退出搜索") { exitSearch() })
             val clear = iconAction(R.drawable.ic_close, "清除搜索") { search.text.clear(); search.requestFocus() }
             val searchBox = FrameLayout(context)
@@ -134,29 +188,59 @@ internal class LibraryActions(
             searchBox.addView(search, FrameLayout.LayoutParams(-1, -2))
             searchBox.addView(clear, FrameLayout.LayoutParams(dp(Size.TOUCH), dp(Size.TOUCH), Gravity.END or Gravity.CENTER_VERTICAL))
             searchRow.flex(searchBox)
+            parent.add(heading)
+            parent.add(searchRow)
+            results.flex(rail)
             results.flex(resultCount)
             results.addView(clearFilter)
-            results.tool(searchShuffle)
+            results.tool(options)
+            parent.add(results)
+            parent.add(guest)
+            parent.add(scopeLabel)
         } else {
             heading.flex(label(Presentation.monthLabel(month), Type.Title, heading = true))
             heading.addView(count)
             heading.addView(reviewDay)
+            heading.tool(options)
+            parent.add(heading)
         }
-        parent.add(row().apply {
-            flex(heading)
-            if (month == null) flex(searchRow)
-            tool(options)
-        })
-        if (month == null) {
-            parent.add(results)
-            if (!wide) parent.add(guest)
-            parent.add(guide, Space.XS)
+        parent.add(catalogStatus)
+    }
+
+    private fun jump(key: String?) {
+        if (selection.active) return
+        model.scope = key?.let { LibraryScope.Period(it) } ?: LibraryScope.All
+        model.listPosition = null
+        if (key == null) {
+            model.filter = JournalFilter.ALL
+            model.libraryQuery = ""
+            model.searching = false
+            if (search.text.isNotEmpty()) search.text.clear()
         }
+        update()
+        toTop()
+    }
+
+    fun activeDial() = if (sticky.isVisible) dial else rail
+
+    fun fold(value: Boolean) {
+        collapsed = value
+        sticky.isVisible = collapsed && !model.searching && !keyboard && month == null && !selection.active
+    }
+
+    private fun openSearch() {
+        if (selection.active) selection.cancel()
+        model.searching = true
+        update()
+        toTop()
+        search.removeCallbacks(focusSearch)
+        search.post(focusSearch)
     }
 
     fun hideKeyboard() {
+        search.removeCallbacks(focusSearch)
         search.clearFocus()
-        WindowCompat.getInsetsController(context.window, context.window.decorView).hide(WindowInsetsCompat.Type.ime())
+        if (keyboard) WindowCompat.getInsetsController(context.window, context.window.decorView).hide(WindowInsetsCompat.Type.ime())
     }
 
     fun exitSearch() {
@@ -164,6 +248,7 @@ internal class LibraryActions(
         model.searching = false
         search.text.clear()
         update()
+        toTop()
     }
 
     fun updateVisibility(ime: Boolean = keyboard) {
@@ -172,11 +257,15 @@ internal class LibraryActions(
         heading.isVisible = !searching
         searchRow.isVisible = searching
         val filtering = month == null && model.filter != JournalFilter.ALL
-        results.isVisible = filtering || searching
         clearFilter.isVisible = filtering
-        searchShuffle.isVisible = searching
         guest.isVisible = guest.text.isNotEmpty() && !searching && !ime
-        guide.isVisible = guideReady && month == null && journal.step != null && !searching && !ime
+        val grouped = model.scope is LibraryScope.Album || model.scope == LibraryScope.Stars
+        rail.isVisible = !searching && !grouped
+        scopeLabel.isVisible = grouped || searching && model.scope is LibraryScope.Period
+        dial.isVisible = !grouped
+        foldedScope.isVisible = grouped
+        resultCount.isVisible = searching || grouped
+        fold(collapsed)
     }
 
     fun update(state: AppState, visible: List<Ticket>) {
@@ -185,12 +274,38 @@ internal class LibraryActions(
         resultCount.text = context.getString(R.string.journal_results, visible.size, state.tickets.size)
         if (filtering) clearFilter.text = model.filter.label
         val active = filtering || month == null && model.librarySort != 0
-        options.isSelected = active
-        options.background = if (active) context.pill(R.color.mv_tint) else context.ripple(true)
+        for (button in listOf(options, foldedOptions)) {
+            button.isSelected = active
+            button.background = if (active) context.pill(R.color.mv_tint) else context.ripple(true)
+        }
+        val catalog = state.catalog?.takeIf { it.userId == state.session?.userId }
+        val supported = state.capabilities?.collections == true
+        fileEnabled = supported && catalog != null
+        catalogStatus.isVisible = supported && state.catalogError.isNotBlank()
+        error.text = state.catalogError
+        val scope = model.scope
+        val grouping = when (scope) {
+            LibraryScope.Stars -> "星标收藏"
+            is LibraryScope.Album -> catalog?.albums?.find { it.id == scope.id }?.name ?: if (catalog == null) "收藏夹" else "收藏夹已移除"
+            else -> null
+        }
+        val period = (scope as? LibraryScope.Period)?.key
+        if (month == null && (lastTickets !== state.tickets || lastPeriod != period)) {
+            lastTickets = state.tickets
+            lastPeriod = period
+            slots = periodTabs(state.tickets, period)
+        }
+        val name = grouping ?: period?.let { key -> slots.find { it.key == key }?.title }
+        if (name != null) {
+            scopeLabel.text = context.getString(R.string.journal_scope_label, name, visible.size)
+            scopeLabel.contentDescription = "清除范围 · $name"
+            foldedScope.text = scopeLabel.text
+            foldedScope.contentDescription = "清除当前范围 · $name"
+        }
+        density.contentDescription = if (journal.layout == JournalLayout.LARGE) "切换到紧凑视图" else "切换到大图视图"
+        density.isSelected = journal.layout == JournalLayout.COMPACT
         hasResults = visible.isNotEmpty()
         reviewDay.text = model.day?.let { "${it.toInt()} 日 · 整月" } ?: "选择日期"
-        guideReady = state.ready && state.coverPreference != null
-        if (month == null) updateGuide(state)
         updateSelection(visible.size, state.busy.isNotEmpty())
     }
 
@@ -198,12 +313,19 @@ internal class LibraryActions(
         selected.text = context.getString(R.string.journal_selection, selection.ids.size)
         all.text = if (size != 0 && selection.ids.size == size) "全不选" else "全选"
         delete.isEnabled = selection.ids.isNotEmpty() && !busy
+        file.isEnabled = fileEnabled && delete.isEnabled
+        file.isVisible = fileEnabled
         selectAction?.apply {
             isEnabled = selection.active || hasResults && !busy
             text = if (selection.active) "取消选择" else "选择"
         }
-        shuffle.isEnabled = hasResults && !selection.active
-        searchShuffle.isEnabled = shuffle.isEnabled
+        if (month == null) {
+            val tabs = if (model.filter == JournalFilter.ALL) slots else slots.map {
+                if (it.key == lastPeriod) it.copy(count = size) else it
+            }
+            rail.update(tabs, lastPeriod, !selection.active)
+            dial.update(tabs, lastPeriod, !selection.active)
+        }
         updateVisibility()
     }
 
@@ -230,6 +352,9 @@ internal class LibraryActions(
             flex(select)
             if (month == null) flex(compact("观影回顾").apply { setOnClickListener { closeAnd(review) } })
             flex(compact("刷新票夹").apply { setOnClickListener { closeAnd(refresh) } })
+        })
+        if (month == null) body.add(shortcut(R.drawable.ic_shuffle, "随机回看", shuffle).apply {
+            isEnabled = hasResults && !selection.active
         })
         fun choices(title: String, labels: List<String>, current: Int, columns: Int,
                     icons: List<Int> = emptyList(), choose: (Int) -> Unit) {
@@ -264,7 +389,7 @@ internal class LibraryActions(
             journal.changeLayout(JournalLayout.entries[it])
             update()
         }
-        body.add(label("紧凑视图裁切缩略图，大图保留完整比例。", Type.Caption, R.color.mv_muted), Space.XS)
+        body.add(label("大图显示首张精选和双列原图，紧凑缩略图居中裁切。", Type.Caption, R.color.mv_muted), Space.XS)
         if (month == null) {
             choices("排序", listOf("最近添加", "最早添加", "最近观影"), model.librarySort, 3) {
                 model.librarySort = it
@@ -287,56 +412,5 @@ internal class LibraryActions(
         dialog.behavior.skipCollapsed = true
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         show(dialog)
-    }
-
-    private fun updateGuide(state: AppState) {
-        val current = listOf(journal.step, state.coverPreference, state.coverPreferenceError, state.session?.guestExpiresAt)
-        if (lessonState == current) return
-        lessonState = current
-        guide.removeAllViews()
-        val step = journal.step ?: return
-        with(context) {
-            val lessons = listOf(
-                (if (state.session?.guestExpiresAt != null) "新游客自带 6 张示例票。" else "") + "点底部 ＋，选原票照片保存。",
-                "保留原票，之后可在「账户与设备」更改。",
-                "搜片名、影院或拼音。点开票根就能写备注。",
-                "长按一张，再长按另一张可连选。删除前会请你确认。"
-            )
-            val titles = listOf("录入电影票", "选择封面", "找回一场电影", "整理电影票")
-            val lesson = column()
-            lesson.add(label("新手教学 · ${step + 1} / 4　${titles[step]}", Type.Label, R.color.mv_accent, heading = true))
-            lesson.add(label(lessons[step], Type.Label, R.color.mv_muted), Space.XS)
-            if (step == 1) {
-                lesson.add(row().apply {
-                    listOf("poster" to "电影海报", "original" to "原票照片").forEach { (key, title) ->
-                        flex(compact(title).apply {
-                            isSelected = key == state.coverPreference
-                            if (isSelected) setIconResource(R.drawable.ic_check)
-                            setOnClickListener {
-                                if (key != model.controller.snapshot().coverPreference) model.controller.setCoverPreference(key)
-                            }
-                        })
-                    }
-                }, Space.XS)
-            }
-            val actions = row().apply {
-                addView(compact("跳过教学").apply { setOnClickListener { journal.finishGuide(); update() } })
-                if (!wide) flex(View(context))
-                if (step > 0) addView(compact("上一步").apply { setOnClickListener { journal.step = step - 1; update() } })
-                addView(compact(if (step == lessons.lastIndex) "完成教学" else "下一步 →").apply {
-                    setOnClickListener {
-                        if (step == lessons.lastIndex) journal.finishGuide() else journal.step = step + 1
-                        update()
-                    }
-                })
-            }
-            if (wide) {
-                guide.add(row().apply { flex(lesson); addView(actions) }, Space.XS)
-                guide.setPadding(dp(Space.M), dp(Space.XS), dp(Space.M), dp(Space.S))
-            } else {
-                guide.add(lesson)
-                guide.add(actions)
-            }
-        }
     }
 }

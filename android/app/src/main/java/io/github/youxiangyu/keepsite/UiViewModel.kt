@@ -15,6 +15,8 @@ class UiViewModel internal constructor(application: Application, val controller:
     val journal = JournalSettings(application)
     val selection = JournalSelection()
     var filter = JournalFilter.ALL
+    var scope: LibraryScope = LibraryScope.All
+    var featured: String? = null
     var day: String? = null
     var monthFrom = "mine"
     var detailExpanded = false
@@ -42,7 +44,6 @@ class UiViewModel internal constructor(application: Application, val controller:
     var detailScroll = 0
     var listPosition: ListPosition? = null
     var feedback: io.github.youxiangyu.keepsite.core.LibraryFeedback? = null
-    var updatePickerOpen = false
     val updateRequests = mutableMapOf<String, HandoffKind>()
     var updateRequestsRestored = false
     override fun onCleared() { updates.close(); controller.close() }

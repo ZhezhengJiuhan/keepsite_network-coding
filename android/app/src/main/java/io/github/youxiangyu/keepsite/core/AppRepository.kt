@@ -45,13 +45,17 @@ class AppRepository(context: Context) : AppController {
     private val syncing = AtomicBoolean()
     private var pendingCoverRead: Triple<Long, String, Long>? = null
     private var confirmedSessionEpoch: Long? = null
-    private val coverWorker = Executors.newSingleThreadExecutor()
+    private val accountReadWorker = Executors.newSingleThreadExecutor()
+    private val catalogSync = CatalogSync { path, method, body -> api.json(path, method, body) }
+    private var catalogRead: Any? = null
+    private var catalogWriting = false
     private var coverGeneration = 0L
     private var coverWriting = false
-    private val coverRefresh = object : Runnable {
+    private val accountRefresh = object : Runnable {
         override fun run() {
             if (!foreground || closed) return
             refreshCoverPreference()
+            readCatalog(manual = false)
             main.postDelayed(this, 15_000)
         }
     }
@@ -112,7 +116,7 @@ class AppRepository(context: Context) : AppController {
         try { worker.execute(action) }
         catch (_: java.util.concurrent.RejectedExecutionException) { completed() }
     }
-    override fun clearNotice() = publish { it.copy(error = "", message = "") }
+    override fun clearNotice() = publish { it.copy(error = "", message = "", catalogError = "") }
     override fun setForeground(foreground: Boolean) {
         if (!foreground) photoImporter.cancel()
         synchronized(lock) {
@@ -120,11 +124,12 @@ class AppRepository(context: Context) : AppController {
             this.foreground = foreground
             if (!foreground) {
                 api.cancelRequests(); stopNetwork(); mediaJobs.forEach(MediaJob::close)
+                catalogRead = null
                 publish { it.copy(connected = false, busy = "", peer = it.peer.copy(registered = false, sending = 0, receiving = 0)) }
             }
         }
-        main.removeCallbacks(coverRefresh)
-        if (foreground) { refresh(); main.postDelayed(coverRefresh, 15_000) }
+        main.removeCallbacks(accountRefresh)
+        if (foreground) { refresh(); main.postDelayed(accountRefresh, 15_000) }
     }
     private fun stopNetwork() {
         peer?.close(); peer = null; events?.close(); events = null
@@ -133,6 +138,7 @@ class AppRepository(context: Context) : AppController {
         stopNetwork(); mediaJobs.forEach(MediaJob::close)
         cacheSubscription?.close(); cacheSubscription = null; cache?.close(); cache = null
         sync = null; accountId = null; draft = null; pending.clear()
+        catalogRead = null; catalogWriting = false
         coverGeneration++; coverWriting = false; confirmedSessionEpoch = null
     }
     private fun expire(expected: Long, converted: Boolean = false) {
@@ -148,17 +154,28 @@ class AppRepository(context: Context) : AppController {
         }
     }
     override fun refresh() = refresh(api.epoch())
-    override fun refreshLibrary() = run("正在刷新票夹") { expected ->
+    override fun refreshLibrary() = refreshLibraryFor(null)
+    private fun refreshLibraryFor(recheck: String?, operation: String? = null, epoch: Long = api.epoch()) = run(
+        if (recheck == null) "正在刷新票夹" else "正在核对账号与票夹", expected = epoch,
+        allowed = { recheck == null || ticketGate(recheck, epoch, operation) != TicketActionGate.REJECT }
+    ) { expected ->
         val before = state.tickets.associate { it.id to it.version }
+        val oldCatalog = state.catalog?.version
         val owner = accountId ?: return@run
         val session = Wire.session(api.json("/api/auth/session", authenticated = false))
         guard(expected); install(session, expected)
         if (!session.authenticated || !foreground) return@run
-        synchronize(expected)
+        synchronize(expected, manual = true)
         if (owner != accountId) return@run
         val after = state.tickets.associate { it.id to it.version }
         val changes = (before.keys + after.keys).count { before[it] != after[it] }
-        val result = if (changes == 0) "已是最新" else "更新了 $changes 张"
+        val result = when {
+            recheck != null -> "账号与票夹已核对，请重新确认刚才的操作。"
+            state.catalogError.isNotEmpty() -> "票夹已刷新，收藏同步失败"
+            changes > 0 -> "更新了 $changes 张"
+            oldCatalog != state.catalog?.version -> "收藏已更新"
+            else -> "已是最新"
+        }
         publish(expected) { it.copy(feedback = LibraryFeedback(result)) }
     }
     private fun refresh(expected: Long, owner: SyncEvents? = null) = run(expected = expected,
@@ -215,17 +232,26 @@ class AppRepository(context: Context) : AppController {
         run(expected = expected, completed = { syncing.set(false) },
             allowed = { events === owner && foreground }) { synchronize(it) }
     }
-    private fun synchronize(expected: Long, receipt: Receipt? = null) {
+    private fun synchronize(expected: Long, receipt: Receipt? = null, manual: Boolean = false) {
         guard(expected)
         val engine = sync ?: throw ApiFailure(401, message = "请先登录。")
+        val previousServer = engine.current?.serverId
         val value = engine.sync(receipt)
         guard(expected)
         cache?.setRefs(value.tickets.flatMap { listOfNotNull(it.original, it.poster) })
         guard(expected)
-        publish { it.copy(tickets = value.tickets.sortedWith(compareByDescending<Ticket> { ticket -> ticket.createdAt }.thenBy { ticket -> ticket.id }),
-            ready = true, lastSyncMillis = System.currentTimeMillis(), cursor = value.cursor, capabilities = value.capabilities, error = "") }
+        val retainCatalog = value.capabilities.collections && previousServer == value.serverId
+        publish {
+            // A ticket deletion may also change the catalog. An earlier poll cannot
+            // stand in for the read following the committed ticket change.
+            if (!retainCatalog || it.cursor != value.cursor) catalogRead = null
+            it.copy(tickets = value.tickets.sortedWith(compareByDescending<Ticket> { ticket -> ticket.createdAt }.thenBy { ticket -> ticket.id }),
+                ready = true, lastSyncMillis = System.currentTimeMillis(), cursor = value.cursor, capabilities = value.capabilities, error = "",
+                catalog = if (retainCatalog) it.catalog else null, catalogError = if (retainCatalog) it.catalogError else "")
+        }
         events?.align(value.serverId)
         cache?.refresh()
+        if (value.capabilities.collections) readCatalog(manual)
     }
     private fun authAction(label: String, path: String, body: JSONObject, success: String, submission: AuthSubmission? = null) = run(label) { expected ->
         api.json(path, "POST", body, false); guard(expected); publish { it.copy(message = success, completedAuth = submission) }
@@ -271,7 +297,7 @@ class AppRepository(context: Context) : AppController {
         fun valid() = foreground && state.session?.userId == user && coverGeneration == generation && !coverWriting
         fun finished() = synchronized(lock) { if (pendingCoverRead == scope) pendingCoverRead = null }
         try {
-            coverWorker.execute {
+            accountReadWorker.execute {
                 try {
                     val value = api.withScope(expected) { checkedCoverPreference(api.json("/api/account/cover-preference")) }
                     publish(expected, predicate = { valid() && (state.coverPreference != value || state.coverPreferenceError.isNotEmpty()) }) {
@@ -307,6 +333,100 @@ class AppRepository(context: Context) : AppController {
             synchronized(lock) { coverGeneration++; coverWriting = false }
         }
     }
+    // Called under lock. A foreground transition must first re-confirm the signed-in session.
+    private fun ticketGate(owner: String, epoch: Long, operation: String? = null): TicketActionGate {
+        if (!current(epoch) || operation != null && draft?.operationId != operation) return TicketActionGate.REJECT
+        return state.ticketActionGate(owner, accountId, foreground, epoch, confirmedSessionEpoch, operation)
+    }
+
+    private fun canUseCatalog(owner: String, epoch: Long) =
+        ticketGate(owner, epoch) == TicketActionGate.ALLOW && state.capabilities?.collections == true
+
+    override fun refreshCatalog() {
+        val reconfirm = synchronized(lock) {
+            foreground && state.session?.authenticated == true && state.capabilities?.collections == true &&
+                confirmedSessionEpoch != api.epoch()
+        }
+        if (reconfirm) refreshLibrary() else readCatalog(manual = false)
+    }
+
+    private fun readCatalog(manual: Boolean) {
+        val owner = state.session?.userId ?: return
+        val expected = api.epoch()
+        val token = Any()
+        val previous = synchronized(lock) {
+            if (!canUseCatalog(owner, expected) || catalogWriting || !manual && catalogRead != null) return
+            catalogRead = token
+            state.catalog
+        }
+        fun valid() = catalogRead === token && canUseCatalog(owner, expected)
+        fun finished() = synchronized(lock) { if (catalogRead === token) catalogRead = null }
+        val read = Runnable {
+            var expireOnWorker = false
+            try {
+                synchronized(lock) { if (!valid()) return@Runnable }
+                val result = api.withScope(expected) { catalogSync.read(owner, previous) }
+                publish(expected, predicate = { valid() && (result != previous || state.catalogError.isNotEmpty()) }) {
+                    it.copy(catalog = result, catalogError = "")
+                }
+            } catch (_: CancellationException) {
+            } catch (failure: Exception) {
+                if (failure is ApiFailure && failure.status == 401) {
+                    if (manual) throw failure
+                    // Serialize expiry with login/logout and recheck this exact request before invalidating.
+                    expireOnWorker = true
+                    run(expected = expected, allowed = ::valid, completed = ::finished) { expire(it) }
+                } else publish(expected, predicate = ::valid) {
+                    it.copy(catalogError = failure.message?.take(500) ?: "收藏读取失败，请重试。")
+                }
+            } finally { if (!expireOnWorker) finished() }
+        }
+        // Only an explicit library refresh waits for the catalog. Polling never delays editing.
+        if (manual) read.run()
+        else try { accountReadWorker.execute(read) } catch (_: java.util.concurrent.RejectedExecutionException) { finished() }
+    }
+
+    override fun saveCatalog(value: TicketCatalog) {
+        val expected = api.epoch()
+        synchronized(lock) {
+            if (!current(expected) || !foreground || state.session?.userId != value.userId || accountId != value.userId) return
+            if (confirmedSessionEpoch != expected) {
+                // Returning from the background can expose an old catalog before the session check completes.
+                val message = "正在核对账号，请刷新票夹后重试。"
+                publish(expected) { it.copy(catalogError = it.catalogError.ifBlank { message }, feedback = LibraryFeedback(message)) }
+                return
+            }
+        }
+        fun allowed() = canUseCatalog(value.userId, expected) && state.catalog != null
+        run("正在保存收藏", expected, allowed = ::allowed) { epoch ->
+            val previous = synchronized(lock) {
+                guard(epoch)
+                val snapshot = state.catalog ?: return@run
+                catalogRead = null
+                catalogWriting = true
+                snapshot
+            }
+            try {
+                val result = catalogSync.save(previous, value)
+                val notice = when {
+                    result.error.isNotEmpty() -> result.error
+                    previous.starred.size < value.starred.size -> "已加入星标收藏"
+                    previous.starred.size > value.starred.size -> "已取消星标"
+                    previous.albums.size < value.albums.size -> "已创建收藏夹"
+                    previous.albums.size > value.albums.size -> "已删除收藏夹，电影票已保留"
+                    else -> "收藏夹已更新"
+                }
+                publish(epoch, predicate = ::allowed) {
+                    it.copy(catalog = result.catalog, catalogError = result.error, feedback = LibraryFeedback(notice))
+                }
+            } catch (failure: ApiFailure) {
+                if (failure.status == 401) throw failure
+                val message = failure.message?.take(500) ?: "收藏未保存，请重试。"
+                publish(epoch, predicate = ::allowed) { it.copy(catalogError = message, feedback = LibraryFeedback(message)) }
+            } finally { synchronized(lock) { catalogWriting = false } }
+        }
+    }
+
     override fun refreshAccountMethods() = run("正在读取登录方式") { expected ->
         val methods = Wire.accountMethods(api.json("/api/auth/account/methods"))
         guard(expected); publish { it.copy(accountMethods = methods) }
@@ -434,10 +554,12 @@ class AppRepository(context: Context) : AppController {
         draft = value
         publish { it.copy(draft = value?.view()) }
     }
+    private fun freshDraft() = Draft(null, UUID.randomUUID().toString(), TicketFields(), TicketFields(),
+        UUID.randomUUID().toString(), UUID.randomUUID().toString())
     override fun newDraft() = run {
         if (draft != null) { publish { it.copy(message = "请先完成或放弃当前草稿。") }; return@run }
         if (accountId == null) throw ApiFailure(401, message = "请先登录。")
-        setDraft(Draft(null, UUID.randomUUID().toString(), TicketFields(), TicketFields(), UUID.randomUUID().toString(), UUID.randomUUID().toString()))
+        setDraft(freshDraft())
     }
     override fun editDraft(ticketId: String) = run {
         if (draft != null) { publish { it.copy(message = "请先完成或放弃当前草稿。") }; return@run }
@@ -446,16 +568,14 @@ class AppRepository(context: Context) : AppController {
             UUID.randomUUID().toString(), note = ticket.note, initialNote = ticket.note))
     }
     // Photo/network leases end on rotation. A local edit remains valid for this owner and draft.
-    private fun localEdit(update: (Draft) -> Draft) {
-        val snapshot = state
-        val owner = snapshot.session?.userId ?: return
-        val operation = snapshot.draft?.operationId ?: return
+    private fun localEdit(owner: String, operation: String, update: (Draft) -> Draft) {
+        fun allowed() = !closed && accountId == owner && state.acceptsLocalEdit(owner, operation)
         synchronized(lock) {
-            if (closed) return
+            if (!allowed()) return
             worker.execute {
                 synchronized(lock) {
                     val active = draft
-                    if (!closed && owner == accountId && operation == active?.operationId && !active.awaitingConfirmation) {
+                    if (allowed() && operation == active?.operationId && !active.awaitingConfirmation) {
                         val next = update(active)
                         // Keep the displayed edit authoritative even when AtomicFile fails. saveDraft
                         // must durably record its pending operation before it can send a mutation.
@@ -467,27 +587,37 @@ class AppRepository(context: Context) : AppController {
             }
         }
     }
-    override fun setDraftFields(fields: TicketFields) = localEdit { it.copy(fields = fields) }
-    override fun setDraftNote(value: String) {
-        if (value.length <= MAX_NOTE_LENGTH * 2) localEdit { it.copy(note = value) }
+    override fun setDraftFields(fields: TicketFields, owner: String, operation: String) =
+        localEdit(owner, operation) { it.copy(fields = fields) }
+    override fun setDraftNote(value: String, owner: String, operation: String) {
+        if (value.length <= MAX_NOTE_LENGTH * 2) localEdit(owner, operation) { it.copy(note = value) }
     }
-    override fun resolveNoteConflict(latest: String, keepDraft: Boolean) = localEdit { active ->
-        if (state.tickets.find { it.id == active.ticketId }?.note != latest) active
-        else active.copy(note = if (keepDraft) active.note else latest, initialNote = latest, needsNoteReview = false)
-    }
-    override fun selectPhoto(uri: Uri) = run("正在读取照片") { expected ->
-        val active = draft ?: throw ApiFailure(message = "请先新建或编辑电影票。")
-        if (active.awaitingConfirmation) throw ApiFailure(message = "请先核对上次提交结果。")
+    override fun resolveNoteConflict(latest: String, keepDraft: Boolean, owner: String, operation: String) =
+        localEdit(owner, operation) { active ->
+            if (state.tickets.find { it.id == active.ticketId }?.note != latest) active
+            else active.copy(note = if (keepDraft) active.note else latest, initialNote = latest, needsNoteReview = false)
+        }
+    override fun newPhotoDraft(uri: Uri, owner: String) = importPhoto(uri, owner, null)
+    override fun selectPhoto(uri: Uri, owner: String, operation: String) = importPhoto(uri, owner, operation)
+    private fun importPhoto(uri: Uri, owner: String, operation: String?) = run("正在读取照片", allowed = {
+        foreground && accountId == owner && state.session?.userId == owner && draft?.operationId == operation
+    }) { expected ->
+        val previous = draft
+        if (previous?.awaitingConfirmation == true) throw ApiFailure(message = "请先核对上次提交结果。")
         val prepared = photoImporter.read(uri)
         val bytes = prepared.bytes
         val ref = prepared.media
-        guard(expected)
-        val file = File(draftDirectory(), "photo-${UUID.randomUUID()}")
+        val file = synchronized(lock) {
+            guard(expected)
+            if (accountId != owner || draft !== previous) throw CancellationException()
+            File(draftDirectory(), "photo-${UUID.randomUUID()}")
+        }
         try {
             FileOutputStream(file).use { out -> out.write(bytes); out.fd.sync() }
             synchronized(lock) {
                 guard(expected)
-                if (draft !== active) throw CancellationException()
+                if (accountId != owner || draft !== previous) throw CancellationException()
+                val active = previous ?: freshDraft()
                 setDraft(active.copy(photo = file, mime = ref.mimeType, uploadId = UUID.randomUUID().toString(), uploaded = null))
                 active.photo?.delete()
                 if (prepared.converted) publish { it.copy(message = "HEIC/HEIF 已转为 JPEG；较大图片会缩小，手机源文件未修改，云端仅保存转换结果。") }
@@ -503,14 +633,14 @@ class AppRepository(context: Context) : AppController {
         }
         return Wire.receipt(value, operationId)
     }
-    override fun saveDraft() = run("正在保存并核对") { expected ->
+    override fun saveDraft(owner: String, operation: String) = runOwned(owner, "正在保存并核对", operation) { expected ->
         var active = draft ?: throw ApiFailure(message = "当前没有草稿。")
         if (active.needsNoteReview) throw ApiFailure(message = "请核对另一台设备保存的备注后再提交。")
         Wire.validateFields(active.fields)
         if (active.pending) {
             val receipt = applied(active.operationId)
             if (receipt != null) {
-                confirmSavedDraft(active, expected, receipt); return@run
+                confirmSavedDraft(active, expected, receipt); return@runOwned
             }
         }
         if (active.ticketId == null && active.photo == null) throw ApiFailure(message = "请先选择原票照片。")
@@ -593,8 +723,8 @@ class AppRepository(context: Context) : AppController {
         AtomicFile(File(draftDirectory(), "draft.json")).delete(); active.photo?.delete(); draft = null
         publish { it.copy(draft = null, message = "", error = "", feedback = LibraryFeedback(feedback)) }
     }
-    override fun discardDraft() = run { expected ->
-        val active = draft ?: return@run
+    override fun discardDraft(owner: String, operation: String) = runOwned(owner, "正在关闭草稿", operation) { expected ->
+        val active = draft ?: return@runOwned
         if (active.awaitingConfirmation) {
             val receipt = applied(active.operationId)
             if (receipt == null) throw ApiFailure(message = "提交结果尚未确认，请先核对并重试保存。")
@@ -602,8 +732,21 @@ class AppRepository(context: Context) : AppController {
         }
         finishDraft(active, expected, if (active.awaitingConfirmation) "已核对保存结果" else "已关闭草稿")
     }
-    private fun ticketAction(request: TicketCommand) =
-        run(if (request.processing) "正在重新处理" else "正在删除") { expected ->
+    private fun runOwned(owner: String, label: String, operation: String? = null, block: (Long) -> Unit) {
+        val epoch = api.epoch()
+        fun gate() = ticketGate(owner, epoch, operation)
+        when (synchronized(lock) { gate() }) {
+            TicketActionGate.REJECT -> return
+            // The user's next explicit action can retry. The old mutation is never queued.
+            TicketActionGate.RECHECK -> return refreshLibraryFor(owner, operation, epoch)
+            TicketActionGate.ALLOW -> Unit
+        }
+        // run() checks the original owner both before enqueueing and after any earlier refresh.
+        run(label, expected = epoch, allowed = { gate() == TicketActionGate.ALLOW }, block = block)
+    }
+
+    private fun ticketAction(owner: String, request: TicketCommand) =
+        runOwned(owner, if (request.processing) "正在重新处理" else "正在删除") { expected ->
             if (!state.tickets.mapTo(hashSetOf()) { it.id }.containsAll(request.ids))
                 throw ApiFailure(message = "票夹已变化，请重新选择。")
             val (operation, body) = synchronized(lock) {
@@ -618,22 +761,40 @@ class AppRepository(context: Context) : AppController {
             } catch (failure: ApiFailure) {
                 if (failure.status == 412) {
                     synchronized(lock) { guard(expected); pending.remove(request.key) }
+                    if (request.expectedCollectionVersion != null) {
+                        // A folder change may leave the ticket cursor untouched. Invalidate any
+                        // earlier poll, fetch both snapshots, and never replay the old confirmation.
+                        publish(expected) {
+                            catalogRead = null
+                            it.copy(catalog = null, catalogError = "收藏已变化，正在重新核对。",
+                                feedback = LibraryFeedback("电影票或收藏已变化，请重新确认。"))
+                        }
+                        synchronize(expected, manual = true)
+                        throw ApiFailure(412, failure.code, "电影票或收藏已变化，请重新确认。")
+                    }
                     refresh(expected)
                 }
                 throw failure
             }
-            guard(expected); synchronize(expected, receipt)
+            guard(expected)
+            if (!request.processing) publish(expected) {
+                // Do not let a poll begun before the delete resurrect stale membership.
+                catalogRead = null
+                it.copy(catalog = null, catalogError = "")
+            }
+            synchronize(expected, receipt, manual = !request.processing)
             synchronized(lock) { guard(expected); pending.remove(request.key) }
             publish { it.copy(message = "", feedback = LibraryFeedback(
                 if (request.processing) "处理任务已登记" else "已删除 ${request.ids.size} 张电影票"
             )) }
         }
 
-    override fun deleteTickets(tickets: List<Ticket>) = ticketAction(TicketCommand.delete(tickets))
-    override fun retryProcessing(ticketId: String) = ticketAction(TicketCommand.process(ticketId))
-    override fun clearCache() = run("正在清除本机缓存") { expected ->
+    override fun deleteTickets(owner: String, tickets: List<Ticket>, expectedCollectionVersion: String?) =
+        ticketAction(owner, TicketCommand.delete(tickets, expectedCollectionVersion))
+    override fun retryProcessing(owner: String, ticketId: String) = ticketAction(owner, TicketCommand.process(ticketId))
+    override fun clearCache(owner: String) = runOwned(owner, "正在清除本机缓存") { expected ->
         mediaJobs.forEach(MediaJob::close); cache?.clear(); guard(expected)
-        publish { it.copy(message = "本机缓存已清理，云端记录仍保留。") }
+        publish { it.copy(message = "", feedback = LibraryFeedback("本机缓存已清理，云端记录仍保留。")) }
     }
     override fun setPeerEnabled(enabled: Boolean) {
         synchronized(lock) {
@@ -704,11 +865,11 @@ class AppRepository(context: Context) : AppController {
     }
     override fun close() {
         photoImporter.close()
-        main.removeCallbacks(coverRefresh)
+        main.removeCallbacks(accountRefresh)
         synchronized(lock) {
             if (closed) return
             closed = true; foreground = false; api.cancelRequests(); stopAccount(); api.close()
-            worker.shutdownNow(); coverWorker.shutdownNow(); mediaWorkers.shutdownNow(); listeners.clear()
+            worker.shutdownNow(); accountReadWorker.shutdownNow(); mediaWorkers.shutdownNow(); listeners.clear()
         }
     }
 }

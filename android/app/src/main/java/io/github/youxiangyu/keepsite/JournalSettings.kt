@@ -15,7 +15,7 @@ class JournalSettings(context: Context) {
     private val preferences = context.getSharedPreferences("journal", Context.MODE_PRIVATE)
     private var owner: String? = null
     var step: Int? = null
-    var layout = JournalLayout.COMPACT
+    var layout = JournalLayout.LARGE
         private set
     var pinned: String? = null
         private set
@@ -29,9 +29,9 @@ class JournalSettings(context: Context) {
         owner = account?.let { sha256(it.toByteArray()) }
         step = if (owner != null && !preferences.getBoolean("$owner.guide.v1", false)) 0 else null
         layout = when {
-            owner == null -> JournalLayout.COMPACT
+            owner == null -> JournalLayout.LARGE
             preferences.getBoolean("$owner.list", false) -> JournalLayout.LIST
-            preferences.getBoolean("$owner.large", false) -> JournalLayout.LARGE
+            preferences.getBoolean("$owner.large", true) -> JournalLayout.LARGE
             else -> JournalLayout.COMPACT
         }
         pinned = owner?.let { preferences.getString("$it.pin", null) }
