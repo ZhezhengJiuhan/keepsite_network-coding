@@ -88,6 +88,10 @@ class PeerService:
         workers = tuple(task for task, owner in self._workers.items() if connection is None or owner is connection)
         if workers:
             await asyncio.shield(asyncio.gather(*workers, return_exceptions=True))
+            # An already-finished gather can return without yielding to done callbacks.
+            # Retire exactly the awaited batch so stop() cannot spin on a completed worker.
+            for worker in workers:
+                self._workers.pop(worker, None)
 
     async def start(self):
         if self._loop is not None:

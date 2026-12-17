@@ -22,6 +22,22 @@ from account_fixtures import FakeAuthFactory, ORIGIN, signed_in
 from test_api import upload, create, delete
 
 
+def test_wait_workers_reaps_done_tasks_before_the_next_loop_tick():
+    async def check():
+        finished = asyncio.get_running_loop().create_future()
+        finished.set_result(None)
+        other = asyncio.get_running_loop().create_future()
+        owner = object()
+        service = SimpleNamespace(_workers={finished: owner, other: object()})
+        finished.add_done_callback(lambda task: service._workers.pop(task, None))
+        await PeerService._wait_workers(service, owner)
+        assert finished not in service._workers
+        assert other in service._workers and not other.done()
+        other.cancel()
+
+    asyncio.run(check())
+
+
 def peer_app(root, redis=None):
     app = create_app(root / "data", auth_provider=FakeAuthFactory(), run_recovery=False, run_processing=False,
                      object_store=LocalObjectStore(root / "objects"), shared_state=RedisSharedState(client=redis))
