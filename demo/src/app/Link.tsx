@@ -11,7 +11,10 @@ export default function Link({ to, children, className = '', onNavigate, current
     if (disabled || inert) { event.preventDefault(); return; }
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (to === location.pathname + location.search && guard?.current) return;
+    if (to === location.pathname + location.search) {
+      if (!guard?.current) onNavigate?.();
+      return;
+    }
     requestLeave(guard, () => { onNavigate?.(); navigate(to); });
   };
   return <a href={inert ? undefined : to} className={className} onClick={click} inert={inert}

@@ -12,6 +12,8 @@ export function useTicketSelection(shown: Ticket[], requestDelete: (tickets: Tic
   const suppressClick = useRef(false);
   const anchor = useRef<string | null>(null);
   const current = useRef(shown);
+  const locked = useRef(busy);
+  locked.current = busy;
   const selecting = selected !== null;
   const chosen = selected ? shown.filter(ticket => selected.has(ticket.id)) : [];
 
@@ -53,12 +55,13 @@ export function useTicketSelection(shown: Ticket[], requestDelete: (tickets: Tic
   }, [selecting]);
 
   const toggle = (id: string, range: boolean) => {
-    if (!selected || busy) return;
+    if (!selected || locked.current) return;
     const next = new Set(selected);
-    const start = shown.findIndex(ticket => ticket.id === anchor.current);
-    const stop = shown.findIndex(ticket => ticket.id === id);
+    const order = current.current;
+    const start = order.findIndex(ticket => ticket.id === anchor.current);
+    const stop = order.findIndex(ticket => ticket.id === id);
     if (range && start >= 0 && stop >= 0) {
-      for (let i = Math.min(start, stop); i <= Math.max(start, stop); i++) next.add(shown[i].id);
+      for (let i = Math.min(start, stop); i <= Math.max(start, stop); i++) next.add(order[i].id);
     } else if (next.has(id)) next.delete(id);
     else next.add(id);
     anchor.current = id;
@@ -69,21 +72,25 @@ export function useTicketSelection(shown: Ticket[], requestDelete: (tickets: Tic
     cancelGesture();
     suppressClick.current = false;
     if (busy || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('.quick-delete')) return;
-    // Native touch scrolling must never paint a rectangle across adjacent rows.
-    if (selecting && event.pointerType !== 'mouse') return;
+    const touch = event.pointerType !== 'mouse';
     const card = (event.target as Element).closest<HTMLElement>('[data-ticket]');
     const id = card?.dataset.ticket;
-    if (!selecting && !id) return;
+    if ((!selecting || touch) && !id) return;
     const press: Gesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, initial: selected, dragging: false };
     gesture.current = press;
-    if (!selecting) {
+    if (!selecting || touch) {
       (event.target as Element).setPointerCapture(event.pointerId);
       press.timer = window.setTimeout(() => {
         const ticket = current.current.find(t => t.id === id);
-        if (!ticket || gesture.current !== press) return;
+        if (!ticket || gesture.current !== press || locked.current) return;
         suppressClick.current = true;
         resetGesture();
-        requestDelete([ticket]);
+        if (!touch) requestDelete([ticket]);
+        else if (selecting) toggle(ticket.id, true);
+        else {
+          anchor.current = ticket.id;
+          setSelected(new Set([ticket.id]));
+        }
       }, LONG_PRESS);
     }
   };
@@ -92,7 +99,7 @@ export function useTicketSelection(shown: Ticket[], requestDelete: (tickets: Tic
     if (!press || press.pointer !== event.pointerId) return;
     const dx = event.clientX - press.x, dy = event.clientY - press.y;
     if (!press.dragging && Math.hypot(dx, dy) < 8) return;
-    if (!press.initial || busy) { cancelGesture(); return; }
+    if (event.pointerType !== 'mouse' || !press.initial || busy) { cancelGesture(); return; }
     const root = event.currentTarget;
     if (!press.dragging) {
       press.dragging = true;

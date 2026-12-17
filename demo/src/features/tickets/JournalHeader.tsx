@@ -6,7 +6,7 @@ import type { ListContext, TicketFilter } from '../../app/routes';
 import Link from '../../app/Link';
 import { monthLabel } from './collections';
 
-const filters = [
+export const filters = [
   { value: 'notes', label: '有备注', matches: (ticket: Ticket) => !!ticket.note },
   { value: 'incomplete', label: '待补全', matches: (ticket: Ticket) => Object.values(ticket.fields).some(v => !v.trim()) },
   { value: 'originals', label: '暂无海报', matches: (ticket: Ticket) => !ticket.media.poster },
@@ -74,7 +74,7 @@ export function MonthHeader({ month, tickets, context, changeDay }: {
   </header>;
 }
 
-interface ToolProps {
+export interface ToolProps {
   count?: string;
   context: ListContext;
   update: (value: Partial<Pick<ListContext, 'search' | 'sort' | 'filter'>>) => void;

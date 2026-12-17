@@ -1,0 +1,138 @@
+/* The toolbar and onboarding leave with the document. Only the action tray stays put. */
+.original-badge { display: none; }
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 480px) {
+  .app-header[data-navigation-only] { min-height: 0; border: none; }
+  .app-header[data-navigation-only] + .poster-backdrop { top: 0; }
+  .app-header[data-navigation-only] nav { padding-block: 4px calc(4px + env(safe-area-inset-bottom)); }
+  .app-header[data-navigation-only] nav .mobile-upload { min-width: 44px; min-height: 44px; }
+  .app-header[data-navigation-only] .editor-return {
+    position: static; padding: max(4px, env(safe-area-inset-top)) 0 0; background: none;
+    border: 0; box-shadow: none; backdrop-filter: none;
+  }
+  .app-header .editor-return a { flex-direction: row; margin: 0; font-size: 14px; gap: 6px; }
+  .app-header .editor-return a svg { width: 18px; height: 18px; }
+  .app-header[data-navigation-only] ~ .workspace { padding-top: 10px; }
+  .app-header[data-navigation-only] ~ .workspace:is([data-page="edit"],[data-page="new"]) { padding-top: 0; }
+  .workspace:is([data-page="tickets"], [data-page="month"]) {
+    width: calc(100% - 24px); padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .app-header[data-navigation-only] ~ .workspace[data-page="tickets"] { padding-top: max(4px, env(safe-area-inset-top)); }
+  .workspace:is([data-page="edit"], [data-page="new"], [data-page="detail"], [data-page="month"]) .back-link { margin: 0 0 6px; }
+  .workspace[data-page="detail"] .detail-heading h1 { font-size: 24px; }
+  .workspace[data-page="detail"] .detail-layout { gap: 10px; }
+  .mobile-library { display: block; margin: 0 0 8px; }
+  .library-row, .library-name, .library-results { display: flex; align-items: center; }
+  .library-row { min-height: 52px; margin: 0 -5px 0 2px; }
+  .library-name { flex: 1; gap: 8px; flex-wrap: wrap; }
+  .library-name h1, .library-name h2 { font-size: 22px; letter-spacing: 0; font-weight: 680; }
+  .library-name img { flex: none; }
+  .library-row .icon-button { min-height: 46px; min-width: 46px; padding: 0; border: 0; color: var(--ink); background: none; }
+  .library-row .icon-button svg { font-size: 23px; }
+  .library-row .library-options[data-active] { color: var(--accent); background: var(--tint); }
+  .library-row .collection-search { flex: 1; min-width: 0; background: var(--panel); }
+  .library-row .collection-search input { min-height: 42px; font-size: 16px; }
+  .library-row:has(input) { margin-left: -8px; }
+  .library-results { flex-wrap: wrap; gap: 4px 12px; margin: 0 4px; min-height: 28px; }
+  .library-results button { display: flex; align-items: center; gap: 6px; min-height: 42px; font-size: 13px; }
+  .library-results .shuffle { min-width: 44px; margin-left: auto; background: none; border: 0; padding: 0; }
+  .library-results button:not(.shuffle) { color: var(--accent); }
+  .mobile-library:has(input) + .library-guide:not(:has([role="alert"])) { display: none; }
+  .mobile-library .guest-reminder { flex-wrap: wrap; margin: -4px 2px 0; gap: 0 4px; font-size: 12px; }
+  .mobile-library .guest-reminder a { margin-left: auto; min-height: 44px; text-decoration: none; }
+  .mobile-library .guest-reminder > span { gap: 4px; }
+
+  .library-guide { display: flex; flex-wrap: wrap; padding: 10px 12px 5px; gap: 2px 10px; margin-bottom: 12px; background: var(--soft); border: 0; border-radius: 13px; }
+  .library-guide .guide-example { order: 1; width: 56px; background: none; padding: 0; }
+  .library-guide .guide-photos { height: 46px; }
+  .library-guide .guide-photos img { width: 30px; height: 42px; }
+  .library-guide .guide-photos img:only-child { width: 46px; height: 42px; }
+  .library-guide .example-caption { display: none; }
+  .library-guide .guide-copy { flex: 1; }
+  .library-guide .guide-copy h2 { display: inline; font-size: 14px; margin: 0; }
+  .guide-copy > div[aria-live] { display: inline; }
+  .library-guide .guide-meta { display: inline; letter-spacing: 0; margin-right: 8px; font-size: 12px; }
+  .library-guide .guide-copy p { line-height: 1.5; margin: 3px 0 0; text-wrap: initial; }
+  .library-guide .guide-actions { order: 2; width: 100%; margin: 0; gap: 8px; }
+  .library-guide .guide-actions button { padding: 0 4px; min-height: 44px; }
+  .library-guide .guide-actions .primary-button { color: var(--accent); background: none; gap: 4px; }
+  .library-guide .guide-covers { margin: 6px 0 0; }
+  .library-guide .guide-covers label { min-height: 44px; padding: 4px 6px; }
+  .library-guide .guide-covers img { display: none; }
+
+  .ticket-grid:not([data-list]) { column-gap: 10px; --extra-gap: 6; }
+  .ticket-grid:not([data-list]) .ticket-card > a { background: var(--paper); border-radius: 9px; box-shadow: none; }
+  .ticket-grid:not([data-list]) .ticket-card > a::after,
+  .ticket-grid:not([data-list]) .ticket-card-copy::before,
+  .ticket-grid:not([data-list]) .ticket-card-copy::after { display: none; }
+  .ticket-grid:not([data-list]) .ticket-card .ticket-image { border-radius: 9px; }
+  .ticket-grid:not([data-list]) .ticket-card-copy { border: none; padding: 7px 2px 0; }
+  .ticket-grid:not([data-list]) .has-note { right: 0; top: 8px; }
+  .ticket-grid:not([data-list]) .ticket-cinema { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  .ticket-grid[data-list] .ticket-card .ticket-cinema { display: block; }
+  .ticket-grid[data-compact] { grid-auto-rows: auto; gap: 14px 8px; grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .ticket-grid[data-compact] .ticket-card { grid-row-end: auto; }
+  .ticket-grid[data-compact] .ticket-image { aspect-ratio: 3 / 4; }
+  .ticket-grid[data-compact] .ticket-image img { object-fit: cover; }
+  .ticket-grid[data-compact] .ticket-card h2 { display: block; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .ticket-grid[data-compact] .ticket-card .ticket-date { margin-top: 1px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ticket-grid[data-compact] .ticket-card-copy:has(.has-note) h2 { padding-right: 18px; }
+  .ticket-grid[data-compact] .has-note { top: 7px; }
+  .ticket-grid[data-compact] .image-unavailable { padding: 5px; }
+  .ticket-grid[data-compact] .status-pill { margin-top: 2px; }
+  .ticket-grid:not([data-list]) .status-pill[data-state="no_match"] { position: absolute; left: 5px; bottom: calc(100% + 5px); }
+  .ticket-grid:not([data-list]) .status-pill[data-state="no_match"] span:first-child {
+    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+  }
+  .ticket-grid:not([data-list]) .original-badge {
+    display: block; padding: 1px 6px; border-radius: 5px; background: #102421cb; color: white; font-size: 11px;
+  }
+  .ticket-card .quick-delete:not(:focus-visible) { opacity: 0; pointer-events: none; }
+  .ticket-grid[data-compact] .media-availability, .ticket-grid[data-compact] .poster-fallback-note { padding: 0; }
+  .keepsite-shell:has(.selection-bar) .app-header nav { display: none; }
+  .selection-bar { inset: auto 0 0; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); width: 100%; border-radius: 0; border: 0; border-top: 1px solid var(--line); }
+  .selection-bar .danger-button { padding-inline: 9px; font-size: 13px; min-height: 44px; }
+  .grid-interaction[data-selecting] { margin-bottom: 20px; }
+  .library-sheet .layout-help { font-size: 12px; margin: 6px 0; }
+  .select-ticket { border-radius: 9px; scroll-margin-bottom: 100px; }
+  .brief-feedback { top: auto; bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 600px) and (max-height: 480px) {
+  .mobile-library { display: flex; flex-wrap: wrap; }
+  .mobile-library .library-row { flex: 1; }
+  .mobile-library .guest-reminder { margin: 0 0 0 14px; gap: 8px; }
+  .mobile-library .library-results { width: 100%; }
+  .mobile-library + .library-guide { display: grid; grid-template-columns: minmax(0,1fr) auto; padding-block: 8px; }
+  .mobile-library + .library-guide .guide-example { display: none; }
+  .mobile-library + .library-guide .guide-actions { width: auto; }
+  .mobile-library + .library-guide .guide-covers { max-width: 320px; }
+  .ticket-grid[data-compact] { grid-template-columns: repeat(auto-fill,minmax(105px,1fr)); }
+}
+@media (min-width: 530px) and (max-width: 760px) {
+  .ticket-grid[data-compact] { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+@media (max-width: 349px) {
+  .ticket-grid[data-compact] { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .library-name { gap: 5px; }
+  .library-name h1 { font-size: 20px; }
+  .selection-bar .danger-button svg { display: none; }
+}
+
+.library-sheet { font-size: 14px; }
+.library-sheet h3 { font-size: 14px; margin: 14px 0 9px; }
+.library-sheet button, .library-sheet a { min-height: 44px; }
+.sheet-shortcuts, .layout-options, .sheet-filters { display: grid; gap: 6px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.sheet-shortcuts { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.sheet-shortcuts > * { display: flex; align-items: center; flex-direction: column; gap: 4px; padding: 4px 0; font-size: 13px; }
+.sheet-shortcuts svg, .layout-options svg { font-size: 21px; }
+.layout-options, .sheet-filters button { background: var(--soft); border-radius: 12px; }
+.layout-options { padding: 4px; }
+.layout-options button, .sheet-filters button { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 14px; }
+.layout-options button[aria-pressed="true"] { background: var(--panel); box-shadow: 0 1px 4px #0002; border-radius: 9px; color: var(--accent); font-weight: 600; }
+.sheet-sort { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-weight: 600; }
+.sheet-sort select { min-height: 44px; border: 0; padding: 0 5px; color: var(--accent); background: var(--panel); font-size: 16px; }
+.sheet-filters { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.sheet-filters small { font-size: 12px; opacity: .85; }
+.sheet-filters button[aria-pressed="true"] { background: var(--action); color: var(--on-action); }
+.sheet-footer { display: flex; align-items: center; gap: 6px; margin-top: 18px; }
+.sheet-footer .backdrop-button { display: flex; gap: 6px; padding: 0 8px; font-size: 14px; }
+.sheet-footer .primary-button { margin-left: auto; min-width: 86px; }

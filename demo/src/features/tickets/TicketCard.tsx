@@ -36,17 +36,21 @@ export default function TicketCard({ ticket, to, onOpen, fresh, searching, listV
           ? <time dateTime={showtime}>{showtime.slice(0, 10).replace(/-/g, '.')}{listView && '  ' + showtime.slice(11, 16)}</time>
           : '日期待补充 · 按录入月份归档'}</p>
         {listView && (hall || seat) && <p className="ticket-seat">{[hall, seat].filter(Boolean).join(' · ')}</p>}
-        {!['not_started', 'ready'].includes(status) && <span className="status-pill" data-state={status}>{processingLabels[status]}</span>}
+        {!['not_started', 'ready'].includes(status) && <span className="status-pill" data-state={status}>
+          <span>{processingLabels[status]}</span>
+          {status === 'no_match' && <span className="original-badge" aria-hidden="true">原票</span>}
+        </span>}
         {original.cloudStatus !== 'saved' && <p className="ticket-cloud-warning">原票尚未云存</p>}
         {poster && poster.cloudStatus !== 'saved' && <p className="ticket-cloud-warning">海报尚未云存</p>}
       </div>
       {listView && <CaretRight size={18} aria-hidden="true" />}
     </Link>
+    {/* Never animate a small dark trash button into a full-card selection overlay. */}
     {selected === undefined ? (
-      <button type="button" className="quick-delete" disabled={busy} aria-label={'快速删除《' + name + '》'}
+      <button key="delete" type="button" className="quick-delete" disabled={busy} aria-label={'快速删除《' + name + '》'}
         title="快速删除" onClick={() => onDelete(ticket)}><Trash size={18} /></button>
     ) : (
-      <button type="button" className="select-ticket" aria-pressed={selected} disabled={busy}
+      <button key="select" type="button" className="select-ticket" aria-pressed={selected} disabled={busy}
         aria-label={'选择《' + name + '》' + (showtime ? ' ' + showtime.replace('T', ' ') : '')}
         onClick={event => onToggle(ticket.id, event.shiftKey)}>
         <span>{selected && <Check size={17} weight="bold" />}</span>

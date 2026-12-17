@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, FilmSlate, MagnifyingGlass, Trash } from '@phosphor-icons/react';
 import { JournalHeader, JournalTools, MonthHeader, filterTickets } from './JournalHeader';
+import MobileLibrary, { type TicketLayout } from './MobileLibrary';
 import { navigate } from '../../navigation';
 import { detailPath, listPath, type ListContext } from '../../app/routes';
 import type { Ticket } from '../../data';
@@ -11,13 +12,14 @@ import { orderedTickets } from './collections';
 import { matchesTicketSearch } from './search';
 import { useTicketSelection } from './useTicketSelection';
 
-export default function LibraryView({ guestNotice, backgroundControl, guide, listView, setListView, tickets, month, initial, remember, busy, retry, refreshing, anchor, onDelete }: {
+export default function LibraryView({ guestNotice, backgroundControl, guide, mobile, layout, setLayout, tickets, month, initial, remember, busy, retry, refreshing, anchor, onDelete }: {
   guide: ReactNode; guestNotice: ReactNode; backgroundControl: ReactNode;
   onDelete: (tickets: Ticket[], onDeleted?: () => void) => void;
-  listView: boolean; setListView: (value: boolean) => void;
+  mobile: boolean; layout: TicketLayout; setLayout: (value: TicketLayout) => void;
   tickets: Ticket[]; month?: string; initial: ListContext; remember: (context: ListContext) => void; busy: boolean; retry: () => void; refreshing: boolean; anchor: RefObject<GridAnchor | undefined>;
 }) {
   const [context, setContext] = useState(initial);
+  const listView = layout === 'list';
   useEffect(() => { remember(context); }, [context, remember]);
   // Keep arrivals out of the measured grid until we know whether to reveal them.
   // Inserting them for even one layout pass can move the browser's scroll anchor.
@@ -80,26 +82,31 @@ export default function LibraryView({ guestNotice, backgroundControl, guide, lis
     anchor.current = { path, index, id: ticket.id, top };
     navigate(path, true);
   };
+  const shuffle = shown.length && !selection.selecting ? () => {
+    const index = Math.floor(Math.random() * shown.length);
+    const path = listPath(context);
+    anchor.current = { path, shuffle: true, scroll: window.scrollY };
+    navigate(path, true);
+    navigate(detailPath(shown[index].id, path));
+  } : undefined;
+  const tools = {
+    context, update, candidates, selecting: selection.selecting, hasResults: shown.length > 0,
+    toggleSelection: selection.selecting ? selection.end : selection.begin, busy, retry, refreshing,
+  };
   return <>
     {month && <Link to={context.allMonths ? '/months' : '/mine'} className="back-link">
       <ArrowLeft size={18} />返回{context.allMonths ? '全部月份' : '我的'}
     </Link>}
-    {month
-      ? <MonthHeader month={month} tickets={tickets} context={context} changeDay={day => update({ day })} />
-      : <JournalHeader count={count} backgroundControl={backgroundControl} guestNotice={guestNotice}
-          onShuffle={shown.length && !selection.selecting ? () => {
-            const index = Math.floor(Math.random() * shown.length);
-            const path = listPath(context);
-            anchor.current = { path, shuffle: true, scroll: window.scrollY };
-            navigate(path, true);
-            navigate(detailPath(shown[index].id, path));
-          } : undefined} />}
-    {guide}
-    <JournalTools count={month ? count : undefined} context={context} update={update} candidates={candidates}
-      selecting={selection.selecting} toggleSelection={selection.selecting ? selection.end : selection.begin}
-      hasResults={shown.length > 0} busy={busy} retry={retry} refreshing={refreshing}
-      listView={listView} setListView={setListView} />
+    {month && <MonthHeader month={month} tickets={tickets} context={context} changeDay={day => update({ day })} />}
+    {mobile ? <MobileLibrary {...tools} count={count} shuffle={shuffle} month={month} backgroundControl={backgroundControl}
+      guestNotice={guestNotice} guide={guide} layout={layout} setLayout={setLayout} /> : <>
+      {!month && <JournalHeader count={count} backgroundControl={backgroundControl} guestNotice={guestNotice} onShuffle={shuffle} />}
+      {guide}
+      <JournalTools {...tools} count={month ? count : undefined} listView={listView}
+        setListView={value => setLayout(value ? 'list' : 'large')} />
+    </>}
     {selection.selecting && <div className="selection-bar" role="group" aria-label="批量操作">
+      {mobile && <button type="button" className="text-button" onClick={selection.end}>取消</button>}
       <span role="status">已选 {selectedCount} 张</span>
       <button type="button" className="text-button" disabled={busy} onClick={selection.toggleAll}>
         {selectedCount === shown.length ? '取消全选' : '全选'}
@@ -113,7 +120,7 @@ export default function LibraryView({ guestNotice, backgroundControl, guide, lis
       reveal.current = matching.find(t => hidden.has(t.id))?.id;
     }}>新增 {newCount} 张 · 查看</button>}
     {matching.length ? <div className="grid-interaction" data-selecting={selection.selecting || undefined} {...selection.events}>
-      <TicketGrid restore={restore && 'id' in restore ? restore : undefined} listView={listView}>
+      <TicketGrid restore={restore && 'id' in restore ? restore : undefined} listView={listView} compact={mobile && layout === 'compact'}>
       {shown.map((ticket, index) => <TicketCard key={ticket.id} ticket={ticket} listView={listView} fresh={fresh.includes(ticket.id)}
         busy={busy} selected={selection.selected?.has(ticket.id)} onToggle={selection.toggle} onDelete={target => onDelete([target])}
         searching={activeSearch} to={detailPath(ticket.id, listPath(context))} onOpen={() => openCard(ticket, index)} />)}

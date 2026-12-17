@@ -13,6 +13,7 @@ import TicketDetails from './features/tickets/TicketDetails';
 import DevicesPage from './features/tickets/DevicesPage';
 import { CoverContext, useCoverPreference } from './features/tickets/coverPreference';
 import LibraryView from './features/tickets/LibraryView';
+import { useTicketLayout } from './features/tickets/MobileLibrary';
 import LibraryGuide, { useLibraryGuide } from './features/tickets/LibraryGuide';
 import type { GridAnchor } from './features/tickets/TicketGrid';
 import MinePage, { MonthsPage } from './features/tickets/MinePage';
@@ -24,8 +25,9 @@ import './prototype.css';
 import './library.css';
 import './account.css';
 import './ticket.css';
+import './mobile-library.css';
 
-const mobileNavigation = window.matchMedia('(max-width: 760px)');
+const mobileNavigation = window.matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 480px)');
 function subscribeToNavigationLayout(onChange: () => void) {
   mobileNavigation.addEventListener('change', onChange);
   return () => mobileNavigation.removeEventListener('change', onChange);
@@ -53,7 +55,7 @@ export default function Prototype({ session }: { session: SignedInSession }) {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [confirmGuestLogout, setConfirmGuestLogout] = useState(false);
   const guestExpiry = session.user.guestExpiresAt;
-  const [listView, setListView] = useState(false);
+  const [layout, setLayout] = useTicketLayout(session.user.id);
   const anchor = useRef<GridAnchor | undefined>(undefined);
   const [receipt, setReceipt] = useState('');
   useEffect(() => {
@@ -145,16 +147,19 @@ export default function Prototype({ session }: { session: SignedInSession }) {
     const query = new URLSearchParams(path.split('?')[1] ?? '');
     const initial = query.has('search') || query.has('sort') || query.has('filter') || query.has('day') ? context : { ...listContexts.current.get(context.path) ?? context, allMonths: context.allMonths };
     const monthTickets = route.type === 'month' ? collection.months.find(group => group.month === route.month)?.tickets ?? [] : tickets;
-    content = <LibraryView key={path} listView={listView} setListView={setListView} anchor={anchor} refreshing={refreshing}
+    content = <LibraryView key={path} mobile={mobile} layout={layout} setLayout={setLayout} anchor={anchor} refreshing={refreshing}
       onDelete={askDelete} guestNotice={guestNotice}
       backgroundControl={<BackgroundPicker tickets={tickets} preference={background} />}
       guide={route.type === 'tickets' && <LibraryGuide guide={guide} setting={coverSetting} guest={!!guestExpiry} />}
       tickets={monthTickets} month={route.type === 'month' ? route.month : undefined} initial={initial}
       remember={value => listContexts.current.set(value.path, value)} busy={busy} retry={retry} />;
   } else if (route.type === 'mine') content = <MinePage user={session.user} collection={collection} logoutBusy={logoutBusy}
-    onLogout={requestLogout} onGuide={() => guide.setStep(0)} />;
+    onLogout={requestLogout} onGuide={() => {
+      listContexts.current.delete('/tickets');
+      guide.setStep(0);
+    }} />;
   else if (route.type === 'months') content = <MonthsPage months={collection.months} />;
-  else if (route.type === 'new' || route.type === 'edit') content = <>{back}
+  else if (route.type === 'new' || route.type === 'edit') content = <>{!mobile && back}
     <TicketEditor key={route.type === 'new' && copy ? copy.key : path.split('?')[0]}
       copy={route.type === 'new' ? copy : undefined}
       onCopy={draft => { setCopy({ ...draft, key: crypto.randomUUID() }); navigate('/tickets/new', true); }}
@@ -182,7 +187,9 @@ export default function Prototype({ session }: { session: SignedInSession }) {
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView();
     }}>跳到主要内容</a>
-    <AppHeader session={session} active={active} logout={requestLogout} logoutBusy={logoutBusy} />
+    <AppHeader session={session} active={active} logout={requestLogout} logoutBusy={logoutBusy}
+      editorReturn={mobile && (route.type === 'edit' || route.type === 'new') ? back : undefined}
+      navigationOnly={mobile && (route.type === 'tickets' || route.type === 'month' || route.type === 'detail' || route.type === 'edit' || route.type === 'new')} />
     {ready && artwork && <PosterBackdrop key={route.type + artwork.sha256} media={artwork} detail={route.type === 'detail'}
       clear={() => background.change({ ticketId: null })} />}
     <main className="workspace" data-page={route.type} id="main-content" aria-busy={busy}><div ref={heading} tabIndex={-1} className="page-focus-anchor" />
