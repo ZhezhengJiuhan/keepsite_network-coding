@@ -6,7 +6,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from account_fixtures import ORIGIN, USERS, WRITE_HEADERS, signed_in
+from account_fixtures import ORIGIN, USERS, WRITE_HEADERS, account_snapshot, signed_in
 from backend.backups import BackupError, create_account_backup, restore_account_backup
 from test_api import create, delete, make_app, upload
 from test_backup_restore import restored_app
@@ -38,6 +38,14 @@ def save(client, data):
     response = client.put(PATH, headers=WRITE_HEADERS, json=data)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def remove_tickets(client, batch, **conditions):
+    body = {"operationId": "remove-selection", **conditions}
+    if batch:
+        body.update(ticketIds=["one", "two"], expectedVersions={"one": 1, "two": 1})
+        return client.post("/api/tickets/batch-delete", headers=WRITE_HEADERS, json=body)
+    return client.request("DELETE", "/api/tickets/one", headers=WRITE_HEADERS, json={**body, "expectedVersion": 1})
 
 
 def test_favorites_are_independent_of_album_and_safe_across_devices(workspace):
@@ -93,6 +101,62 @@ def test_batch_removal_only_touches_members_when_every_version_matches(workspace
     assert result["version"] != original["version"]
     assert result["catalog"]["starred"] == []
     assert [a["ticketIds"] for a in result["catalog"]["albums"]] == [[], []]
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+@pytest.mark.parametrize("source", ["starred", "album"])
+def test_delete_checks_collection_before_writing_but_after_operation_replay(workspace, batch, source):
+    app, web = workspace
+    original = save(web, sample(web))
+    before = account_snapshot(web)
+    with closing(TestClient(app, base_url=ORIGIN)) as native:
+        signed_in(native)
+        data = native.get(PATH).json()
+        catalog = data["catalog"]
+        members = catalog["starred"] if source == "starred" else catalog["albums"][1]["ticketIds"]
+        members.remove("two" if batch else "one")
+        changed = save(native, data)
+
+    stale = remove_tickets(web, batch, expectedCollectionVersion=original["version"])
+    assert stale.status_code == 412 and "重新确认删除" in stale.json()["detail"]
+    assert account_snapshot(web) == before
+    assert web.get(PATH).json() == changed
+    assert web.get("/api/operations/remove-selection").json()["applied"] is False
+
+    # Restoring the same membership still requires the new generation and a fresh confirmation.
+    restored = save(web, sample(web))
+    assert restored["version"] != original["version"]
+    assert remove_tickets(web, batch, expectedCollectionVersion=original["version"]).status_code == 412
+    confirmed = {"expectedCollectionVersion": restored["version"]}
+    receipt = remove_tickets(web, batch, **confirmed)
+    assert receipt.status_code == 200
+    after = account_snapshot(web)
+    assert [ticket["id"] for ticket in after["tickets"]] == ([] if batch else ["two"])
+    assert after["cursor"] == before["cursor"] + (2 if batch else 1)
+    cleaned = web.get(PATH).json()
+    assert cleaned["version"] != restored["version"]
+    assert remove_tickets(web, batch, **confirmed).json() == receipt.json()
+    assert remove_tickets(web, batch, expectedCollectionVersion=cleaned["version"]).status_code == 409
+    assert account_snapshot(web) == after and web.get(PATH).json() == cleaned
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_collection_delete_guard_is_owner_scoped_and_optional(workspace, batch):
+    _, web = workspace
+    alice = save(web, sample(web))
+    before = account_snapshot(web)
+    signed_in(web, "bob")
+    create(web, "one")
+    create(web, "two")
+    bob = save(web, sample(web))
+    bob_before = account_snapshot(web)
+    assert remove_tickets(web, batch, expectedCollectionVersion="bad id").status_code == 422
+    assert remove_tickets(web, batch, expectedCollectionVersion=alice["version"]).status_code == 412
+    assert account_snapshot(web) == bob_before and web.get(PATH).json() == bob
+    assert remove_tickets(web, batch).status_code == 200
+    signed_in(web, "alice")
+    assert account_snapshot(web) == before and web.get(PATH).json() == alice
+    assert remove_tickets(web, batch, expectedCollectionVersion=alice["version"]).status_code == 200
 
 
 def test_catalog_size_limit_cannot_overwrite_existing_collections(workspace, monkeypatch):

@@ -37,11 +37,13 @@ class Operation(Model):
 
 class DeleteTicket(Operation):
     expectedVersion: TicketVersion | None = None
+    expectedCollectionVersion: Identifier | None = None
 
 
 class DeleteTickets(Operation):
     ticketIds: list[Identifier] = Field(min_length=1, max_length=200)
     expectedVersions: dict[Identifier, TicketVersion] | None = Field(default=None, max_length=200)
+    expectedCollectionVersion: Identifier | None = None
 
     @field_validator("ticketIds")
     @classmethod

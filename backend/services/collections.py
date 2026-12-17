@@ -78,8 +78,7 @@ def replace(db, user_id, body):
     return write(db, user_id, catalog)
 
 
-def forget_tickets(db, user_id, removed):
-    catalog = read(db, user_id)["catalog"]
+def forget_tickets(db, user_id, catalog, removed):
     changed = False
     for items in (catalog["starred"], *(album["ticketIds"] for album in catalog["albums"])):
         if not removed.isdisjoint(items):
