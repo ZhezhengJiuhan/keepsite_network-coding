@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.net.URI
 import java.security.MessageDigest
 
+enum class UpdateOrigin { GITHUB, KEEPSITE }
+
 /** Public release data only. The Android bridge supplies identities read by PackageManager. */
 object UpdatePolicy {
     const val PACKAGE = "io.github.youxiangyu.keepsite"
@@ -14,11 +16,16 @@ object UpdatePolicy {
     private const val OLD_DOWNLOAD = "https://github.com/YouXiangyu/keepsite_network-coding/releases/download/"
 
     data class Asset(val id: Long, val name: String, val bytes: Long, val sha256: String, val url: String)
-    data class Candidate(val tag: String, val notes: String, val apk: Asset, val verification: Asset?) {
-        val identity get() = "${apk.id}:${apk.sha256}:${apk.bytes}:" +
-            (verification?.let { "${it.id}:${it.sha256}:${it.bytes}" } ?: "no-record")
+    data class Candidate(val tag: String, val notes: String, val apk: Asset, val verification: Asset?,
+                         val origin: UpdateOrigin = UpdateOrigin.GITHUB) {
+        val identity get() = when (origin) {
+            UpdateOrigin.GITHUB -> "${apk.id}:${apk.sha256}:${apk.bytes}:" +
+                (verification?.let { "${it.id}:${it.sha256}:${it.bytes}" } ?: "no-record")
+            UpdateOrigin.KEEPSITE -> "keepsite:${apk.id}:${apk.sha256}:${apk.bytes}:${apk.name}"
+        }
     }
-    data class PackageIdentity(val name: String, val code: Long, val signers: Set<String>, val minSdk: Int = 26) {
+    data class PackageIdentity(val name: String, val code: Long, val signers: Set<String>, val minSdk: Int = 26,
+                               val versionName: String? = null) {
         init {
             require(code > 0 && minSdk > 0 && signers.isNotEmpty())
             signers.forEach(::requireSha256)
@@ -40,6 +47,7 @@ object UpdatePolicy {
         val apks = uploaded.filter { (it.opt("name") as? String)?.endsWith(".apk", ignoreCase = true) == true }
         if (apks.isEmpty()) return null
         require(apks.size == 1) { "版本包含多个 APK，无法确定适用安装包。" }
+        if (!fromStorage && apks.single().getString("name").endsWith("-debug.apk", ignoreCase = true)) return null
         val records = uploaded.filter { it.opt("name") == "apk-verification.json" }
         require(records.size <= 1) { "版本验证记录不唯一。" }
         return Candidate(tag, notes, asset(apks.single(), tag, MAX_APK_BYTES, fromStorage),
@@ -75,12 +83,21 @@ object UpdatePolicy {
         require(archive.minSdk <= deviceApi) { "此版本不支持当前 Android 系统。" }
         if (verification != null) {
             require(archive.code == verification.code && archive.signers == setOf(verification.certificate)) { "安装包身份与版本验证记录不符。" }
+            if (candidate.origin == UpdateOrigin.KEEPSITE)
+                require(archive.versionName == verification.versionName && archive.minSdk == KeepsiteRelease.MIN_SDK) { "安装包版本或系统要求与发布信息不符。" }
         }
         return archive.code > installed.code
     }
 
     private fun binding(candidate: Candidate, verification: Verification?) {
-        require((candidate.verification == null) == (verification == null)) { "必须先核验本版本提供的验证记录。" }
+        if (candidate.origin == UpdateOrigin.KEEPSITE) {
+            require(verification != null && candidate.verification == null && verification.code == candidate.apk.id &&
+                verification.certificate == KeepsiteRelease.CERTIFICATE && candidate.apk.url == KeepsiteRelease.url(candidate.apk.sha256, candidate.apk.name)) {
+                "缺少有效的 keepsite 发布信息。"
+            }
+        } else {
+            require((candidate.verification == null) == (verification == null)) { "必须先核验本版本提供的验证记录。" }
+        }
         require(verification == null || verification.candidateIdentity == candidate.identity) { "候选版本已变化，请重新检查。" }
     }
 

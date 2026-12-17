@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.youxiangyu.keepsite"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.2.2"
+        versionCode = 9
+        versionName = "0.2.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PUBLIC_COVERS", "\"$publicCovers\"")
         buildConfigField("String", "API_BASE_URL", "\"$productionOrigin\"")

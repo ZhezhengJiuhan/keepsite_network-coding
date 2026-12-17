@@ -1,10 +1,16 @@
 package io.github.youxiangyu.keepsite.updates
 
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
 
-fun interface UpdateSource { fun latest(): UpdateSnapshot? }
+fun interface UpdateSource : Closeable {
+    fun latest(): UpdateSnapshot?
+    fun latestForRetry(previous: UpdateSnapshot, failedDownload: Boolean): UpdateSnapshot? = latest()
+    fun cancel() {}
+    override fun close() {}
+}
 enum class DownloadPhase { PENDING, RUNNING, PAUSED, SUCCESS, FAILED }
 data class UpdateTask(val id: Long, val source: String, val destination: String?, val phase: DownloadPhase,
                       val downloaded: Long = 0, val total: Long = -1, val reason: Int = 0)
@@ -26,7 +32,7 @@ sealed class UpdateStatus {
     data class Transferring(val task: UpdateTask) : UpdateStatus()
     object AwaitingOwnership : UpdateStatus()
     object Cancelled : UpdateStatus()
-    data class Failed(val reason: Int) : UpdateStatus()
+    data class Failed(val reason: Int, val taskId: Long? = null) : UpdateStatus()
     data class Ready(val file: File, val identity: UpdatePolicy.PackageIdentity) : UpdateStatus()
 }
 
@@ -49,15 +55,57 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
                 if (UpdatePolicy.action(candidate, record, packages.installed()) == UpdatePolicy.Action.CURRENT) UpdateStatus.Current
                 else if (saved.dismissed == candidate.identity) UpdateStatus.Cancelled else UpdateStatus.Available(it)
             } ?: UpdateStatus.Current
-        val snapshot = source.latest()
+        return refresh(now, saved, manual)
+    }
+
+    /** Only a visible, still-owned failed task can grant a one-shot switch to its verified twin. */
+    @Synchronized internal fun recheckForRetry(now: Long, expectedIdentity: String?, taskId: Long?,
+                                               continueMetered: Boolean = false): UpdateStatus {
+        val saved = journal.read()
+        val entry = saved.entry
+        val previous = entry?.snapshot ?: saved.pending
+        require(expectedIdentity == previous?.checked()?.first?.identity) { "下载候选已变化，请重新确认。" }
+        if (continueMetered && taskId == null) return resume()
+        val confirmed = if (taskId != null) {
+            if (entry == null || entry.cancelled || entry.ready || entry.taskId != taskId) return resume()
+            require(entry.destination == downloads.destination(entry.token)) { "更新任务目标与本应用记录不符。" }
+            when (val match = ownership(entry)) {
+                Ownership.Unresolved -> return UpdateStatus.AwaitingOwnership
+                Ownership.Absent -> return resume()
+                is Ownership.Owned -> {
+                    val expected = if (continueMetered) DownloadPhase.PAUSED else DownloadPhase.FAILED
+                    if (match.task.phase != expected) return resume()
+                    match
+                }
+            }
+        } else null
+        val stopped = cancel(saved, confirmed)
+        if (stopped != UpdateStatus.Cancelled) return stopped
+        return refresh(now, journal.read(), manual = true, previous = previous,
+            failedDownload = confirmed?.task?.phase == DownloadPhase.FAILED)
+    }
+
+    private fun refresh(now: Long, saved: UpdateJournal, manual: Boolean, previous: UpdateSnapshot? = null,
+                        failedDownload: Boolean = false): UpdateStatus {
+        val snapshot = if (previous == null) source.latest() else source.latestForRetry(previous, failedDownload)
         val parsed = snapshot?.checked()
         val action = parsed?.let { UpdatePolicy.action(it.first, it.second, packages.installed()) }
-        journal.write(saved.copy(lastSuccess = now, pending = if (action == UpdatePolicy.Action.DOWNLOAD) snapshot else null))
+        val stillDismissed = !manual && snapshot != null && dismissedTwin(saved, snapshot)
+        val pending = when {
+            action != UpdatePolicy.Action.DOWNLOAD -> null
+            stillDismissed -> saved.pending
+            else -> snapshot
+        }
+        journal.write(saved.copy(lastSuccess = now, pending = pending))
         if (snapshot == null || action == UpdatePolicy.Action.CURRENT) return UpdateStatus.Current
-        if (!manual && saved.dismissed == parsed!!.first.identity)
+        if (stillDismissed || (!manual && saved.dismissed == parsed!!.first.identity))
             return UpdateStatus.Cancelled
         return UpdateStatus.Available(snapshot)
     }
+
+    private fun dismissedTwin(saved: UpdateJournal, snapshot: UpdateSnapshot) =
+        saved.dismissed != null && saved.pending != null && saved.pending.checked().first.identity == saved.dismissed &&
+            saved.pending.sameVerifiedApk(snapshot)
 
     @Synchronized fun download(snapshot: UpdateSnapshot, metered: Boolean = false, manual: Boolean = false): UpdateStatus {
         require(!metered || manual) { "计费网络下载需要本次手动操作。" }
@@ -71,7 +119,7 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
             if (saved.entry != null) return status
             if (!manual && old.cancelled && old.snapshot.checked().first.identity == candidate.identity) return UpdateStatus.Cancelled
         }
-        if (!manual && saved.dismissed == candidate.identity) return UpdateStatus.Cancelled
+        if (!manual && (saved.dismissed == candidate.identity || dismissedTwin(saved, snapshot))) return UpdateStatus.Cancelled
         val nextToken = token()
         val entry = UpdateEntry(snapshot, nextToken, downloads.destination(nextToken), metered = metered)
         journal.write(saved.copy(entry = entry, pending = null, dismissed = null)) // Persist ownership intent before the non-atomic enqueue/ID window.
@@ -100,7 +148,7 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
         val owned = entry.copy(taskId = task.id)
         if (owned != entry) journal.write(saved.copy(entry = owned))
         if (owned.cancelled) return retire(saved.copy(entry = owned), candidate, Retirement.CANCELLED, ownership)
-        if (task.phase == DownloadPhase.FAILED) return UpdateStatus.Failed(task.reason)
+        if (task.phase == DownloadPhase.FAILED) return UpdateStatus.Failed(task.reason, task.id)
         if (task.phase != DownloadPhase.SUCCESS) return UpdateStatus.Transferring(task)
         if (task.destination == null) return UpdateStatus.AwaitingOwnership // Success alone cannot authorize opening a file.
         onVerifying()
@@ -111,12 +159,16 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
         return status
     }
 
-    @Synchronized fun cancel(): UpdateStatus {
-        val saved = journal.read()
+    @Synchronized fun cancel(): UpdateStatus = cancel(journal.read(), null)
+
+    private fun cancel(saved: UpdateJournal, confirmed: Ownership.Owned?): UpdateStatus {
         val entry = saved.entry
         val snapshot = entry?.snapshot ?: saved.pending ?: return UpdateStatus.Cancelled
-        journal.write(saved.copy(entry = entry?.copy(cancelled = true), dismissed = snapshot.checked().first.identity)) // Suppress requeue even if remove or the process fails.
+        val candidate = snapshot.checked().first
+        val stopped = saved.copy(entry = entry?.copy(cancelled = true), dismissed = candidate.identity)
+        journal.write(stopped) // Suppress requeue even if remove or the process fails.
         if (entry == null) return UpdateStatus.Cancelled
+        if (confirmed != null) return retire(stopped, candidate, Retirement.CANCELLED, confirmed)
         return resume()
     }
 
@@ -143,9 +195,14 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
         }
         if (related.isEmpty()) return Ownership.Absent
         val task = related.singleOrNull() ?: return Ownership.Unresolved
-        val owned = trustedUpdateDownloadUri(task.source) && if (entry.taskId == null) task.destination == entry.destination
+        val candidate = entry.snapshot.checked().first
+        val trusted = when (candidate.origin) {
+            UpdateOrigin.GITHUB -> trustedUpdateDownloadUri(task.source)
+            UpdateOrigin.KEEPSITE -> task.source == candidate.apk.url || KeepsiteRelease.matchesRedirect(candidate, task.source)
+        }
+        val owned = trusted && if (entry.taskId == null) task.destination == entry.destination
             else task.id == entry.taskId && (task.destination == null || task.destination == entry.destination)
-        return if (owned) Ownership.Owned(task) else Ownership.Unresolved
+        return if (owned) Ownership.Owned(task.copy(source = candidate.apk.url)) else Ownership.Unresolved
     }
 
     private fun retire(saved: UpdateJournal, candidate: UpdatePolicy.Candidate, reason: Retirement,
@@ -156,6 +213,7 @@ class UpdateController(private val source: UpdateSource, private val journal: Up
             val id = ownership.task.id
             if (entry.taskId == null) journal.write(saved.copy(entry = entry.copy(taskId = id)))
             downloads.remove(id)
+            if (ownership(entry.copy(taskId = id)) != Ownership.Absent) return UpdateStatus.AwaitingOwnership
         }
         files.remove(candidate)
         val pending = if (reason == Retirement.CURRENT) saved.pending?.takeUnless { it.checked().first.identity == candidate.identity }

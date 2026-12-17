@@ -51,7 +51,7 @@ class AndroidUpdateDownloads(context: Context) : UpdateDownloads {
         tasks
     }
     override fun open(id: Long) = ParcelFileDescriptor.AutoCloseInputStream(manager.openDownloadedFile(id))
-    override fun remove(id: Long) { manager.remove(id) }
+    override fun remove(id: Long) { check(manager.remove(id) == 1) { "未能确认下载任务已移除。" } }
 }
 
 class AndroidUpdatePackages(context: Context) : UpdatePackages {
@@ -64,6 +64,6 @@ class AndroidUpdatePackages(context: Context) : UpdatePackages {
         val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
         val signers = requireNotNull(signatures) { "安装包签名缺失。" }.map { UpdatePolicy.digest(it.toByteArray()) }.toSet()
         return UpdatePolicy.PackageIdentity(info.packageName, if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong(),
-            signers, requireNotNull(info.applicationInfo).minSdkVersion)
+            signers, requireNotNull(info.applicationInfo).minSdkVersion, info.versionName)
     }
 }
