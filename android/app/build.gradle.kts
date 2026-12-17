@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.youxiangyu.keepsite"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.1"
+        versionCode = 8
+        versionName = "0.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PUBLIC_COVERS", "\"$publicCovers\"")
         buildConfigField("String", "API_BASE_URL", "\"$productionOrigin\"")
@@ -34,6 +34,9 @@ android {
     buildTypes {
         release { isMinifyEnabled = false }
     }
+    // A single sideloadable APK ships WebRTC for all four ABIs. Extract only the device's
+    // matching library on install instead of shipping every native binary uncompressed.
+    packaging.jniLibs.useLegacyPackaging = true
     signingConfigs.getByName("debug") {
         storeFile = rootProject.file("../.cache/android-signing/debug.keystore")
     }
