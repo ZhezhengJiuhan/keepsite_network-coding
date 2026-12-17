@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 import jwt
 from starlette.concurrency import run_in_threadpool
 
+from .android_releases import public_release_request
 from .configuration import require_current_environment
 
 SESSION_SECONDS = 7 * 24 * 3600
@@ -707,7 +708,8 @@ def install_auth(app: FastAPI, data_root: Path, on_authenticated=None, *, config
     @app.middleware('http')
     async def authentication(request: Request, call_next):
         path = request.url.path
-        if not path.startswith('/api') or path == '/api/health' or path.startswith('/api/auth/'):
+        if (not path.startswith('/api') or path == '/api/health' or path.startswith('/api/auth/') or
+                public_release_request(request)):
             response = await call_next(request)
         else:
             try:

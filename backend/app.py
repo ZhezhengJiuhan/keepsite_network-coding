@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import accounts
+from .android_releases import install_android_releases
 from .api import install_routes
 from .backups import BackupError
 from .configuration import require_current_environment
@@ -65,7 +66,10 @@ def create_app(data_dir: Path | None = None, *, auth_provider=None, object_store
                     try:
                         await run_in_threadpool(shared_state.close)
                     finally:
-                        await run_in_threadpool(storage.close)
+                        try:
+                            await run_in_threadpool(close_releases)
+                        finally:
+                            await run_in_threadpool(storage.close)
 
     app = FastAPI(title="keepsite Movie Ticket API", version="0.7.0", lifespan=lifespan)
     app.state.store = store
@@ -110,6 +114,7 @@ def create_app(data_dir: Path | None = None, *, auth_provider=None, object_store
         return response
 
     install_routes(app, store, sync_http)
+    close_releases = install_android_releases(app, storage)
     if auth_provider is None:
         from .auth import install_auth
         auth_provider = install_auth
