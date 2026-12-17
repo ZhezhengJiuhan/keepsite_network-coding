@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-type CardAnchor = { path: string; id: string; index: number; top: number };
+type CardAnchor = { path: string; id: string; index: number; top: number; featured?: string };
 export type GridAnchor = CardAnchor | { path: string; shuffle: true; scroll: number };
 export default function TicketGrid({ children, restore, listView, compact }: {
   listView: boolean; compact: boolean; children: ReactNode; restore?: CardAnchor;

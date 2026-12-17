@@ -5,6 +5,7 @@ import type { Ticket } from '../../data';
 import type { ListContext, TicketFilter } from '../../app/routes';
 import Link from '../../app/Link';
 import { monthLabel } from './collections';
+import Inbox from './Inbox';
 
 export const filters = [
   { value: 'notes', label: '有备注', matches: (ticket: Ticket) => !!ticket.note },
@@ -17,8 +18,9 @@ export function filterTickets(tickets: Ticket[], filter?: TicketFilter) {
   return rule ? tickets.filter(rule.matches) : tickets;
 }
 
-export function JournalHeader({ count, backgroundControl, guestNotice, onShuffle }: {
-  count: string; backgroundControl: ReactNode; guestNotice: ReactNode; onShuffle?: () => void;
+export function JournalHeader({ count, backgroundControl, guestNotice, tickets, notice }: {
+  notice: string;
+  count: string; backgroundControl: ReactNode; guestNotice: ReactNode; tickets: Ticket[];
 }) {
   return <header className="journal-heading">
     <div className="collection-title">
@@ -27,9 +29,7 @@ export function JournalHeader({ count, backgroundControl, guestNotice, onShuffle
     </div>
     <div className="journal-actions">
       {backgroundControl}
-      <button type="button" className="shuffle" onClick={onShuffle} disabled={!onShuffle}>
-        <Shuffle size={19} />随机回看
-      </button>
+      <Inbox tickets={tickets} notice={notice} />
       <Link to="/tickets/new" className="primary-button collection-upload">
         <Plus size={19} weight="bold" />录入电影票
       </Link>
@@ -75,6 +75,7 @@ export function MonthHeader({ month, tickets, context, changeDay }: {
 }
 
 export interface ToolProps {
+  shuffle?: () => void;
   count?: string;
   context: ListContext;
   update: (value: Partial<Pick<ListContext, 'search' | 'sort' | 'filter'>>) => void;
@@ -90,7 +91,7 @@ export interface ToolProps {
 }
 
 export function JournalTools({ count, context, candidates, update, selecting, toggleSelection, hasResults, busy,
-  retry, refreshing, listView, setListView }: ToolProps) {
+  retry, refreshing, listView, setListView, shuffle }: ToolProps) {
   const search = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   const active = filters.find(f => f.value === context.filter);
@@ -158,6 +159,7 @@ export function JournalTools({ count, context, candidates, update, selecting, to
             {value === 'notes' ? <NotePencil /> : value === 'originals' ? <FilmSlate /> : <Check />}
             {label}<small>{candidates.filter(matches).length}</small>
           </button>)}
+          {shuffle && <button type="button" onClick={shuffle}><Shuffle size={19} />随机回看</button>}
         </div>
       </details>
       <button className="icon-button refresh" aria-label="刷新票夹" title="刷新票夹" onClick={retry}

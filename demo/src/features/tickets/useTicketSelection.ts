@@ -71,7 +71,7 @@ export function useTicketSelection(shown: Ticket[], requestDelete: (tickets: Tic
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     cancelGesture();
     suppressClick.current = false;
-    if (busy || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('.quick-delete')) return;
+    if (busy || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('.quick-delete,.star-action,.feature-step')) return;
     const touch = event.pointerType !== 'mouse';
     const card = (event.target as Element).closest<HTMLElement>('[data-ticket]');
     const id = card?.dataset.ticket;

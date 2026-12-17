@@ -1,7 +1,7 @@
 {
   "name": "demo",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.2",
   "type": "module",
   "scripts": {
     "check:runtime": "node scripts/check-web-runtime.mjs",

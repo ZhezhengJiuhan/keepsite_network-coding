@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { CalendarBlank, FilmSlate, GearSix, MoonStars, Plus, SignOut, Sun, UserCircle } from '@phosphor-icons/react';
+import { CalendarBlank, FilmSlate, GearSix, MoonStars, SignOut, Sun, UserCircle } from '@phosphor-icons/react';
+import AddMenu from '../features/tickets/AddMenu';
 import Link from './Link';
 import type { SignedInSession } from '../api';
 
@@ -34,6 +35,7 @@ export function Brand() {
 
 interface HeaderProps {
   navigationOnly: boolean;
+  addPhoto: (file: File) => void;
   editorReturn?: ReactNode;
   session: SignedInSession;
   logoutBusy: boolean;
@@ -41,7 +43,7 @@ interface HeaderProps {
   active: 'tickets' | 'new' | 'months' | 'mine' | 'devices';
 }
 
-export default function AppHeader({ session, logoutBusy, logout, active, navigationOnly, editorReturn }: HeaderProps) {
+export default function AppHeader({ session, logoutBusy, logout, active, navigationOnly, editorReturn, addPhoto }: HeaderProps) {
   const user = session.user;
   const guest = !!user.guestExpiresAt;
   return <header className="app-header" data-navigation-only={navigationOnly || undefined}>
@@ -50,9 +52,7 @@ export default function AppHeader({ session, logoutBusy, logout, active, navigat
       {editorReturn ?? <>
         <Link to="/tickets" current={active === 'tickets'} onNavigate={() => window.scrollTo(0, 0)}><FilmSlate size={21} />票夹</Link>
         <Link to="/months" className="desktop-months" current={active === 'months'}><CalendarBlank size={21} />观影回顾</Link>
-        <Link to="/tickets/new" className="mobile-upload" current={active === 'new'}>
-          <Plus size={25} weight="bold" /><span className="visually-hidden">录入电影票</span>
-        </Link>
+        <AddMenu start={addPhoto} />
         <Link to="/mine" current={active === 'mine'}><UserCircle size={21} />我的</Link>
         <Link to="/devices" className="desktop-devices" current={active === 'devices'}><GearSix size={21} />账户与设备</Link>
       </>}

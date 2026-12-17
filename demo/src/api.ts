@@ -37,6 +37,40 @@ export async function getCoverPreference(signal?: AbortSignal) {
 export async function setCoverPreference(coverPreference: CoverPreference) {
   return checkedCoverPreference(await jsonRequest<{ coverPreference: unknown }>('/api/account/cover-preference', { method: 'PUT', authenticated: true, ...jsonBody({ coverPreference }) }));
 }
+
+export interface Album { id: string; name: string; ticketIds: string[] }
+export interface Catalog { starred: string[]; albums: Album[] }
+export interface AccountCatalog { userId: string; version: string; catalog: Catalog }
+
+const collectionUrl = '/api/account/collections';
+function checkedCatalog(value: AccountCatalog) {
+  const id = (s: unknown): s is string => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(s);
+  const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every(id) && new Set(v).size === v.length;
+  const data = value?.catalog;
+  if (!data || !id(value.version) || !ids(data.starred) ||
+    !Array.isArray(data.albums) || !data.albums.every(a => a && id(a.id) && typeof a.name === 'string' &&
+      a.name.trim().length && [...a.name].length <= 40 && ids(a.ticketIds)) || !ids(data.albums.map(a => a.id))) {
+    throw new ApiError('收藏信息不完整，请刷新后再试。');
+  }
+  return value;
+}
+export async function getCatalog(owner: string, known: string | undefined, signal: AbortSignal) {
+  const scope = epoch;
+  if (activeSession?.user.id !== owner) staleRequest();
+  const result = await syncJson<AccountCatalog>(collectionUrl + (known ? '?known=' + encodeURIComponent(known) : ''), signal);
+  assertSessionEpoch(scope);
+  checkAccount(result?.userId, owner);
+  if (known && result.version === known && !('catalog' in result)) return;
+  return checkedCatalog(result);
+}
+export async function saveCatalog(change: AccountCatalog) {
+  const scope = epoch;
+  if (activeSession?.user.id !== change.userId) throw new ApiError('账号已更换，请重新打开票夹。');
+  const saved = await jsonRequest<AccountCatalog>(collectionUrl, { method: 'PUT', authenticated: true, ...jsonBody(change) });
+  assertSessionEpoch(scope);
+  checkAccount(saved?.userId, change.userId);
+  return checkedCatalog(saved);
+}
 export async function getAccountMethods(signal?: AbortSignal) {
   return checkedAccountMethods(await jsonRequest<AccountMethods>('/api/auth/account/methods', { authenticated: true, signal }));
 }
@@ -57,7 +91,7 @@ export async function startAccountGoogle() {
     || [...url.searchParams.keys()].length !== 1 || !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now()) throw new ApiError('Google 绑定地址无效，请重试。');
   return url.href;
 }
-export interface Capabilities { processing: boolean; processingUnavailableReason: string | null; cloudStorage: boolean; deviceSync: boolean }
+export interface Capabilities { processing: boolean; processingUnavailableReason: string | null; cloudStorage: boolean; deviceSync: boolean; collections?: boolean }
 export interface SnapshotPage { serverId: string; userId: string; snapshotId: string; cursor: number; total: number; offset: number; tickets: Ticket[]; nextPageToken: string | null; expiresAt: number; capabilities: Capabilities }
 export type Change = { cursor: number; type: 'upsert'; ticket: Ticket } | { cursor: number; type: 'delete'; id: string; version: number; deletedAt: number };
 export interface ChangePage { serverId: string; userId: string; fromCursor: number; nextCursor: number; headCursor: number; hasMore: boolean; changes: Change[]; capabilities: Capabilities }
@@ -274,8 +308,11 @@ export function resetPassword(email: string, code: string, password: string) {
 }
 
 const integer = (value: unknown, minimum = 0): value is number => Number.isSafeInteger(value) && Number(value) >= minimum;
+function checkAccount(userId: string, expectedUser: string) {
+  if (userId !== expectedUser || activeSession?.user.id !== expectedUser) { expireSession(); throw new ApiError('账户状态已改变，请重新登录。', 401); }
+}
 function checkedIdentity(value: { userId: string; serverId: string }, expectedUser: string) {
-  if (value.userId !== expectedUser || activeSession?.user.id !== expectedUser) { expireSession(); throw new ApiError('账户状态已改变，请重新登录。', 401); }
+  checkAccount(value.userId, expectedUser);
   if (typeof value.serverId !== 'string' || !value.serverId) throw new ApiError('同步服务身份不完整。');
 }
 function checkedCapabilities(value: Capabilities) {
