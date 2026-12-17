@@ -898,7 +898,13 @@ test('introduction and login stay separate and only the public introduction load
   expect(art).toHaveLength(0);
   await page.getByRole('link', { name: '产品介绍', exact: true }).click();
   await expect(page).toHaveURL(/\/about$/);
-  await expect(page.getByRole('heading', { name: /散场以后/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Keep the sight, Keep the site.', exact: true })).toBeVisible();
+  await expect(page.locator('.intro-nav a[href="#features"], .intro-hero a[href*="download"], .intro-script')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '下载应用' })).toHaveAttribute('href', '/download/android?from=about');
+  await expect(page.locator('.intro-footer').getByRole('link', { name: 'GitHub 项目' }))
+    .toHaveAttribute('href', 'https://github.com/ZhezhengJiuhan/keepsite_network-coding');
+  await expect(page.locator('.intro-footer a[href^="mailto:"]')).toHaveAttribute('href', 'mailto:zhezhengjiuhan@gmail.com');
+  await expect(page.getByRole('link', { name: '登录 / 注册' })).toHaveAttribute('href', '/login');
   await expect(page.locator('form, .keepsite-shell')).toHaveCount(0);
   await page.getByRole('button', { name: '写下感受' }).click();
   await expect(page.getByText('记下当时不想忘的事。')).toBeVisible();
@@ -920,6 +926,60 @@ test('introduction and login stay separate and only the public introduction load
   await page.goto('/about');
   await expect(page.getByRole('link', { name: '打开我的票夹' })).toBeVisible();
   await expect(page.locator('.keepsite-shell')).toHaveCount(0);
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test('public artwork fits and preloads the appropriate evening scene at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockApi(page);
+    const assets: string[] = [];
+    page.on('request', req => { if (req.resourceType() === 'image') assets.push(new URL(req.url()).pathname); });
+    await page.goto('/about');
+    const suffix = width <= 720 ? '-mobile.webp' : '.webp';
+    const scene = page.locator('.intro-art');
+    await expect(scene.locator('img')).toHaveCount(2);
+    await scene.locator('img').evaluateAll(images => Promise.all(images.map(img => (img as HTMLImageElement).decode())));
+    for (const part of ['day', 'dusk']) expect(assets.filter(src => src.startsWith('/cinema/' + part))).toEqual(['/cinema/' + part + suffix]);
+    await expect(page.locator('.intro-brand img[src="/brand/ticket-k.svg"]')).toHaveCount(2);
+    await expect(page.getByRole('link', { name: '下载应用' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '登录', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '切换到傍晚插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'true');
+    await page.getByRole('button', { name: '切换到白天插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'false');
+    expect(assets.filter(src => src.includes('/cinema/dusk'))).toHaveLength(1);
+    for (const label of ['收藏票根', '写下感受', '按月回看']) {
+      await page.getByRole('button', { name: label }).click();
+      const images = page.locator('.intro-demo img');
+      await images.first().scrollIntoViewIfNeeded();
+      await images.evaluateAll(nodes => Promise.all(nodes.map(img => (img as HTMLImageElement).decode())));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    expect(assets.some(src => src.startsWith('/guide/'))).toBe(false);
+    await page.screenshot({ path: info.outputPath('public-' + width + '.png'), fullPage: true, animations: 'disabled' });
+  });
+}
+
+test('delayed or unavailable dusk keeps the visible scene and allows retry', async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/cinema/dusk.webp', async route => {
+    await gate;
+    await route.abort();
+  }, { times: 1 });
+  try {
+    await page.goto('/about', { waitUntil: 'domcontentloaded' });
+    const scene = page.locator('.intro-art');
+    await expect(scene.locator('.intro-dusk')).toHaveCount(1);
+    await page.getByRole('button', { name: '切换到傍晚插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'false');
+    await expect(page.locator('.intro-light')).toHaveAttribute('aria-busy', 'true');
+    release();
+    await expect(page.locator('.intro-light')).toHaveText('重试晚场');
+    await page.locator('.intro-light').click();
+    await expect(scene).toHaveAttribute('data-evening', 'true');
+  } finally { release(); }
 });
 
 test('ticket k stays readable on public pages and follows the library theme on its home link', async ({ page }) => {

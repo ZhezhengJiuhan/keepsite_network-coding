@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CalendarBlank, DeviceMobile, FilmSlate, MoonStars, NotePencil, Sun } from '@phosphor-icons/react';
+import { ArrowRight, CalendarBlank, EnvelopeSimple, FilmSlate, GithubLogo, MoonStars, NotePencil, Sun } from '@phosphor-icons/react';
 import { Brand } from './app/Cinema';
 import './introduction.css';
 
@@ -18,53 +18,91 @@ const features = [
   },
 ];
 
+function PublicBrand() {
+  return <div className="intro-brand">
+    <img src="/brand/ticket-k.svg" alt="" width="40" height="40" />
+    <Brand />
+  </div>;
+}
+
+// Reserve the print's space before decoding. These are small public previews, independent
+// of the original PNGs used to create and verify the six guest tickets.
+function Print({ id, alt = '' }: { id: 1 | 2 | 3 | 4 | 5; alt?: string }) {
+  const heights = [506, 506, 168, 288, 250];
+  return <img src={'/cinema/print-' + id + '.webp'} alt={alt} width={360} height={heights[id - 1]}
+    decoding="async" loading="lazy" fetchPriority="low" />;
+}
+
 function Illustration({ index }: { index: number }) {
   if (index === 1) return <div className="intro-note">
-    <img src="/guide/2.png" alt="雨夜列车" />
+    <Print id={2} alt="雨夜列车" />
     <div><small>2026.10.05</small><h3>雨夜列车</h3><p>散场时，窗外也在下雨。<br />我们沿着站台慢慢走回去。</p></div>
   </div>;
   if (index === 2) return <div className="intro-albums">
-    {['10', '09'].map((month, i) => <figure key={month}>
-      <div>{[1, 2].map(n => <img key={n} alt="" src={'/guide/' + (n + i * 3) + '.png'} />)}</div>
-      <figcaption>2026 年 {Number(month)} 月</figcaption>
+    {([10, 9] as const).map(month => <figure key={month}>
+      <div><Print id={month === 10 ? 1 : 4} /><Print id={month === 10 ? 2 : 5} /></div>
+      <figcaption>2026 年 {month} 月</figcaption>
     </figure>)}
   </div>;
   return <div className="intro-tickets">
-    <img src="/guide/2.png" alt="雨夜列车海报" />
-    <img src="/guide/1.png" alt="海边来信海报" />
-    <img src="/guide/3.png" alt="电影院纸质票根" />
+    <Print id={2} alt="雨夜列车海报" />
+    <Print id={1} alt="海边来信海报" />
+    <Print id={3} alt="电影院纸质票根" />
   </div>;
+}
+
+function CinemaScene() {
+  const [evening, setEvening] = useState(false);
+  const [preload, setPreload] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const warm = () => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!connection?.saveData) setPreload(true);
+  };
+  const pending = evening && !ready;
+  return <>
+    <div className="intro-art" data-evening={evening && ready} aria-hidden="true">
+      <picture>
+        <source media="(max-width: 720px)" srcSet="/cinema/day-mobile.webp" />
+        <img src="/cinema/day.webp" alt="" loading="lazy" fetchPriority="high" onLoad={warm} />
+      </picture>
+      {(preload || evening || ready) && <picture className="intro-dusk">
+        <source media="(max-width: 720px)" srcSet="/cinema/dusk-mobile.webp" />
+        <img src="/cinema/dusk.webp" alt="" fetchPriority={evening ? 'high' : 'low'} decoding="async"
+          onLoad={() => setReady(true)}
+          onError={() => { setPreload(false); setReady(false); setEvening(false); setFailed(evening); }} />
+      </picture>}
+    </div>
+    <button type="button" className="intro-light" aria-label={evening ? '切换到白天插画' : '切换到傍晚插画'}
+      aria-busy={pending} onClick={() => { setFailed(false); setEvening(!evening); }}>
+      {evening ? <Sun size={19} /> : <MoonStars size={19} />}
+      {failed ? '重试晚场' : pending ? '正在加载晚场…' : evening ? '日场' : '晚场'}
+    </button>
+  </>;
 }
 
 export default function Introduction({ signedIn }: { signedIn: boolean }) {
   const [feature, setFeature] = useState(0);
-  const [evening, setEvening] = useState(false);
   const enter = signedIn ? '/tickets' : '/login';
-  useEffect(() => { document.title = 'keepsite · 个人观影手记'; }, []);
+  useEffect(() => { document.title = 'keepsite · Keep the sight, Keep the site.'; }, []);
   return <main className="introduction">
     <header className="intro-nav">
-      <Brand />
+      <PublicBrand />
       <nav aria-label="产品导航">
-        <a href="#features">功能介绍</a>
         <a href="/download/android?from=about">下载应用</a>
         <a className="intro-sign-in" href={enter}>{signedIn ? '进入票夹' : '登录'}<ArrowRight size={16} /></a>
       </nav>
     </header>
     <section className="intro-hero" aria-labelledby="intro-title">
-      <div className="intro-art" data-evening={evening} aria-hidden="true" />
+      <CinemaScene />
       <div className="intro-message">
-        <span className="intro-script">Film Journal</span>
-        <h1 id="intro-title">散场以后，<br />记忆还在放映。</h1>
+        <h1 id="intro-title" lang="en">Keep the sight, <em>Keep the site.</em></h1>
         <p>用一张电影票，记住一场电影。<br />收藏原票与海报，写下感受，按月回看。</p>
         <div className="intro-links">
           <a className="primary-button" href={enter}>{signedIn ? '打开我的票夹' : '开始使用'}<ArrowRight size={18} /></a>
-          <a className="intro-download" href="/download/android?from=about"><DeviceMobile size={20} />下载 Android</a>
         </div>
       </div>
-      <button type="button" className="intro-light" aria-label={evening ? '切换到白天插画' : '切换到傍晚插画'}
-        onClick={() => setEvening(!evening)}>
-        {evening ? <Sun size={19} /> : <MoonStars size={19} />}{evening ? '日场' : '晚场'}
-      </button>
     </section>
     <section className="intro-features" id="features" aria-label="功能介绍">
       <div className="intro-switch" role="group" aria-label="查看功能示例">
@@ -82,9 +120,16 @@ export default function Introduction({ signedIn }: { signedIn: boolean }) {
       </div>
     </section>
     <footer className="intro-footer">
-      <Brand />
-      <span>{signedIn ? '你的个人观影手记' : '首次体验可用游客票夹，7 天内绑定登录方式即可保留。'}</span>
-      <a href={enter}>{signedIn ? '进入票夹' : '登录 / 注册'}</a>
+      <PublicBrand />
+      <div className="intro-contact">
+        <a href="https://github.com/ZhezhengJiuhan/keepsite_network-coding" target="_blank" rel="noopener noreferrer">
+          <GithubLogo size={19} aria-hidden="true" />GitHub 项目
+        </a>
+        <a href="mailto:zhezhengjiuhan@gmail.com">
+          <EnvelopeSimple size={19} aria-hidden="true" /><span>需求与建议</span>zhezhengjiuhan@gmail.com
+        </a>
+      </div>
+      <a className="intro-account" href={enter}>{signedIn ? '进入票夹' : '登录 / 注册'}</a>
     </footer>
   </main>;
 }
