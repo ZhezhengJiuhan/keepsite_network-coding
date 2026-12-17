@@ -87,6 +87,10 @@ class Store:
                     user_id TEXT PRIMARY KEY REFERENCES users(id),
                     cover_preference TEXT NOT NULL CHECK(cover_preference IN ('poster','original'))
                 );
+                CREATE TABLE IF NOT EXISTS ticket_collections (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    version TEXT NOT NULL, catalog TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS assets (
                     id TEXT PRIMARY KEY, object_key TEXT NOT NULL UNIQUE, mime TEXT NOT NULL,
                     size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,

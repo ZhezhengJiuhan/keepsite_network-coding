@@ -18,6 +18,7 @@ from .contracts import FIELD_NAMES, NOTE_LIMIT, Identifier, TicketFields
 from .media import image_info, MAX_IMAGE_BYTES
 from .object_storage import LocalObjectStore, StorageError
 from .state import account_state
+from .services import collections
 from .store import Store, encode
 from .store import now_ms
 
@@ -59,6 +60,7 @@ def snapshot_account(store, user_id):
     with store.transaction() as db:
         user = dict(store.require_user(db, user_id))
         preference = db.execute("SELECT cover_preference FROM account_preferences WHERE user_id=?", (user_id,)).fetchone()
+        catalog = collections.read(db, user_id)["catalog"]
         tickets = [dict(row) for row in db.execute("SELECT * FROM tickets WHERE user_id=? ORDER BY id", (user_id,))]
         notes = dict(db.execute("SELECT ticket_id,note FROM ticket_notes WHERE user_id=?", (user_id,)))
         operations = [dict(row) for row in db.execute("SELECT * FROM operations WHERE user_id=? ORDER BY id", (user_id,))]
@@ -73,13 +75,13 @@ def snapshot_account(store, user_id):
             AND t.original_asset_id=j.original_asset_id AND j.status!='cancelled'""", (user_id,))]
     return {"schemaVersion": 3, "user": user, "tickets": tickets, "operations": operations, "assets": assets,
             "posterSources": sources, "processingStates": processing, "ticketNotes": notes,
-            "coverPreference": preference[0] if preference else "poster"}
+            "coverPreference": preference[0] if preference else "poster", "collections": catalog}
 
 
 def _validate(manifest, user_id):
     required = {"schemaVersion", "user", "tickets", "operations", "assets"}
     if (not isinstance(manifest, dict) or not required <= set(manifest)
-            or set(manifest) - required - {"posterSources", "processingStates", "coverPreference", "ticketNotes"} or manifest["schemaVersion"] != 3):
+            or set(manifest) - required - {"posterSources", "processingStates", "coverPreference", "ticketNotes", "collections"} or manifest["schemaVersion"] != 3):
         raise BackupError("Unsupported backup format")
     if manifest.get("coverPreference", "poster") not in ("poster", "original"):
         raise BackupError("Invalid cover preference")
@@ -141,6 +143,13 @@ def _validate(manifest, user_id):
             referenced.add(identifier)
     if referenced != set(assets):
         raise BackupError("Unexpected unreferenced media")
+    if "collections" in manifest:
+        catalog = collections.Catalog.model_validate(manifest["collections"])
+        if (len(encode(manifest["collections"]).encode()) > collections.MAX_CATALOG_BYTES
+                or catalog.model_dump() != manifest["collections"] or any(
+                tid not in indexed["tickets"] or indexed["tickets"][tid]["deleted_at"] is not None
+                for tid in catalog.identifiers())):
+            raise BackupError("Invalid ticket collection")
     notes = manifest.get("ticketNotes", {})
     if not isinstance(notes, dict):
         raise BackupError("Invalid ticket notes")
@@ -274,6 +283,8 @@ def restore_account_backup(archive: Path, destination: Path, *, user_id: str):
                 _insert(db, "assets", manifest["assets"])
                 db.executemany("INSERT INTO asset_grants VALUES (?,?)", ((user_id, identifier) for identifier in indexed["assets"]))
                 _insert(db, "tickets", manifest["tickets"])
+                if "collections" in manifest:
+                    collections.write(db, user_id, manifest["collections"])
                 db.executemany("INSERT INTO ticket_notes VALUES (?,?,?)",
                                ((user_id, key, value) for key, value in manifest.get("ticketNotes", {}).items()))
                 _insert(db, "operations", manifest["operations"])

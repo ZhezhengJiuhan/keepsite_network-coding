@@ -12,6 +12,7 @@ from .contracts import CreateTicket, DeleteTicket, DeleteTickets, Identifier, Op
 from .media import MAX_IMAGE_BYTES, persist_image, upload_status
 from .object_storage import S3ObjectStore
 from .services import tickets
+from .services import collections
 from .store import StoreError, now_ms
 
 
@@ -26,6 +27,20 @@ def install_routes(app: FastAPI, store, sync_http):
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get("/api/account/collections")
+    def get_collections(request: Request, known: Identifier | None = None):
+        user_id = current_user(request)
+        with store.transaction() as db:
+            store.require_user(db, user_id)
+            return collections.read(db, user_id, known)
+
+    @app.put("/api/account/collections")
+    def put_collections(request: Request, body: collections.Update):
+        user_id = current_user(request)
+        with store.transaction(True) as db:
+            store.require_user(db, user_id)
+            return collections.replace(db, user_id, body)
 
     @app.get("/api/account/cover-preference")
     def get_cover_preference(request: Request):

@@ -4,6 +4,7 @@ import json
 from ..state import present_ticket
 from ..store import StoreError, encode, now_ms
 from ..processing_repository import enqueue, cancel_current
+from .collections import forget_tickets
 
 
 def receipt(store, db, user_id, operation_id):
@@ -72,6 +73,7 @@ def apply(store, user_id, identifier, action, body):
                 db.execute("DELETE FROM ticket_notes WHERE user_id=? AND ticket_id=?", (user_id, ticket_id))
                 store.retire_original(db, user_id, row["original_asset_id"])
                 cancel_current(db, user_id, ticket_id)
+            forget_tickets(db, user_id, set(changed_ids))
         elif action == "process":
             store.ticket(db, user_id, identifier)
             if not store.processing_enabled:
