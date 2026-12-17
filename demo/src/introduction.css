@@ -35,11 +35,7 @@
     linear-gradient(180deg,#eff5ed 0%,#eff5ed21 23%,#f8f4df0a 75%,#fafbf7);
 }
 .intro-message { max-width: 580px; min-width: 0; }
-.intro-message h1 {
-  font: 400 clamp(38px,4.2vw,67px)/1.12 Georgia, "Times New Roman", serif;
-  letter-spacing: -.045em; margin: 0 0 24px;
-}
-.intro-message h1 em { display: block; color: var(--accent); font-size: 1.4em; line-height: 1.06; }
+.intro-message h1 { margin: 0 0 24px; }
 .intro-message p { font-size: clamp(15px,1.25vw,19px); color: #3c5c51; line-height: 1.9; }
 .intro-links { margin-top: 30px; }
 .intro-links .primary-button { border-radius: 28px; padding: 14px 27px; }

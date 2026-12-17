@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CalendarBlank, EnvelopeSimple, FilmSlate, GithubLogo, MoonStars, NotePencil, Sun } from '@phosphor-icons/react';
-import { Brand } from './app/Cinema';
+import { Brand, Slogan } from './app/Cinema';
 import './introduction.css';
 
 const features = [
@@ -97,7 +97,7 @@ export default function Introduction({ signedIn }: { signedIn: boolean }) {
     <section className="intro-hero" aria-labelledby="intro-title">
       <CinemaScene />
       <div className="intro-message">
-        <h1 id="intro-title" lang="en">Keep the sight, <em>Keep the site.</em></h1>
+        <h1 id="intro-title" className="cinema-slogan" lang="en"><Slogan /></h1>
         <p>用一张电影票，记住一场电影。<br />收藏原票与海报，写下感受，按月回看。</p>
         <div className="intro-links">
           <a className="primary-button" href={enter}>{signedIn ? '打开我的票夹' : '开始使用'}<ArrowRight size={18} /></a>

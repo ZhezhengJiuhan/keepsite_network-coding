@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowLeft, ArrowRight, CheckCircle, CircleNotch, UserCircle } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, CheckCircle, CircleNotch, MoonStars, Sun, UserCircle } from '@phosphor-icons/react';
 import {
   ApiError, cancelSessionRequests, errorMessage, forgotPassword, getSession, installSession,
   onSessionExpired, registerAccount, resendCode, resetPassword, signIn, startGuest, verifyEmail,
   type AuthSession, type SignedInSession,
 } from './api';
-import { Brand } from './app/Cinema';
+import { Brand, Slogan } from './app/Cinema';
 import { navigate, useLocationPath } from './navigation';
 
 const Introduction = lazy(() => import('./Introduction').catch(() => ({
@@ -157,6 +157,7 @@ function AuthPage({ mode, session, serviceError, retry, onSignedIn }: {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [startingGuest, setStartingGuest] = useState(false);
+  const [daytime, setDaytime] = useState(false);
   const [guestError, setGuestError] = useState('');
   const lock = useRef(false);
   const emailInput = useRef<HTMLInputElement>(null);
@@ -232,13 +233,26 @@ function AuthPage({ mode, session, serviceError, retry, onSignedIn }: {
     });
   };
 
-  return <main className="auth-page">
+  return <main className="auth-page" data-scene={daytime ? 'day' : 'dusk'}>
     <header className="auth-story">
-      <a href="/about" aria-label="keepsite 产品介绍"><Brand /></a>
-      <a className="intro-return" href="/about"><ArrowLeft size={16} />产品介绍</a>
+      <a className="auth-brand" href="/about" aria-label="keepsite 产品介绍">
+        <img src="/brand/ticket-k.svg" width="34" height="34" alt="" /><Brand />
+      </a>
+      <div className="auth-story-copy">
+        <p className="cinema-slogan" lang="en"><Slogan /></p>
+        <p className="auth-caption">把每一张电影票，收进自己的观影手记。</p>
+      </div>
     </header>
+    <div className="auth-actions">
+      <a className="intro-return" href="/about"><ArrowLeft size={16} />产品介绍</a>
+      <button type="button" className="icon-button" onClick={() => setDaytime(value => !value)}
+        aria-label={daytime ? '切换到夜场' : '切换到日场'}>
+        {daytime ? <MoonStars size={22} /> : <Sun size={22} />}
+      </button>
+    </div>
     <section className="auth-panel" aria-labelledby="auth-heading">
       <div className="auth-form-wrap">
+        <span className="eyebrow" lang="en">keepsite / account</span>
         <h1 id="auth-heading">{titles[mode]}</h1>
         <p className="auth-description">{descriptions[mode]}</p>
         {message && <p className="auth-notice" role="status"><CheckCircle size={20} />{message}</p>}

@@ -33,6 +33,10 @@ export function Brand() {
   return <div className="brand"><span className="visually-hidden">keepsite</span></div>;
 }
 
+export function Slogan() {
+  return <>Keep the sight, <em>Keep the site.</em></>;
+}
+
 interface HeaderProps {
   navigationOnly: boolean;
   addPhoto: (file: File) => void;

@@ -886,7 +886,7 @@ test.describe('touch selection', () => {
   });
 });
 
-test('introduction and login stay separate and only the public introduction loads cinema artwork', async ({ page }) => {
+test('login and introduction share a slogan while login only loads its selected cinema scene', async ({ page }) => {
   const api = await mockApi(page);
   const art: string[] = [];
   page.on('request', request => {
@@ -895,10 +895,20 @@ test('introduction and login stay separate and only the public introduction load
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
   await expect(page.locator('.introduction')).toHaveCount(0);
-  expect(art).toHaveLength(0);
+  const slogan = page.locator('.auth-story .cinema-slogan');
+  await expect(slogan).toHaveText('Keep the sight, Keep the site.');
+  await expect.poll(() => art.map(url => new URL(url).pathname)).toEqual(['/cinema/dusk.webp']);
+  await page.getByLabel('邮箱地址', { exact: true }).fill('cinema@example.test');
+  await page.getByRole('button', { name: '切换到日场' }).click();
+  await expect(page.locator('.auth-page')).toHaveAttribute('data-scene', 'day');
+  await expect.poll(() => art.map(url => new URL(url).pathname)).toEqual(['/cinema/dusk.webp', '/cinema/day.webp']);
+  await expect(page.getByLabel('邮箱地址', { exact: true })).toHaveValue('cinema@example.test');
+  const heading = await slogan.textContent();
+  art.length = 0;
   await page.getByRole('link', { name: '产品介绍', exact: true }).click();
   await expect(page).toHaveURL(/\/about$/);
   await expect(page.getByRole('heading', { name: 'Keep the sight, Keep the site.', exact: true })).toBeVisible();
+  await expect(page.locator('#intro-title')).toHaveText(heading!);
   await expect(page.locator('.intro-nav a[href="#features"], .intro-hero a[href*="download"], .intro-script')).toHaveCount(0);
   await expect(page.getByRole('link', { name: '下载应用' })).toHaveAttribute('href', '/download/android?from=about');
   await expect(page.locator('.intro-footer').getByRole('link', { name: 'GitHub 项目' }))
@@ -1000,7 +1010,7 @@ test('ticket k stays readable on public pages and follows the library theme on i
   });
   await expect(page.locator('.intro-nav .brand')).toHaveCSS('background-image', /\/brand\/keepsite\.svg/);
   await page.getByRole('link', { name: '登录', exact: true }).click();
-  await expect(page.locator('.auth-story .brand')).toHaveCSS('background-image', /\/brand\/keepsite\.svg/);
+  await expect(page.locator('.auth-story .brand')).toHaveCSS('background-image', /\/brand\/keepsite-light\.svg/);
   await login(page);
   const home = page.getByRole('link', { name: 'keepsite', exact: true });
   await expect(home).toHaveAttribute('href', '/tickets');
