@@ -319,21 +319,22 @@ function checkedCapabilities(value: Capabilities) {
   if (!value || typeof value.processing !== 'boolean' || typeof value.deviceSync !== 'boolean' || typeof value.cloudStorage !== 'boolean'
       || !(value.processingUnavailableReason === null || typeof value.processingUnavailableReason === 'string')) throw new ApiError('功能状态不完整，未更新界面。');
 }
+async function boundedJson<T>(response: Response, signal: AbortSignal, limit: number): Promise<T> {
+  if (!response.body) throw new ApiError('响应正文缺失。');
+  const reader = response.body.getReader(); const blocks: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      if (signal.aborted) staleRequest();
+      const { done, value } = await reader.read(); if (done) break;
+      size += value.byteLength; if (size > limit) throw new ApiError('响应正文超过大小限制。');
+      blocks.push(value);
+    }
+    const bytes = new Uint8Array(size); let offset = 0; for (const block of blocks) { bytes.set(block, offset); offset += block.byteLength; }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as T;
+  } finally { void reader.cancel().catch(() => {}); }
+}
 async function syncJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return request(path, { authenticated: true, signal }, async (response, requestSignal) => {
-    if (!response.body) throw new ApiError('同步响应正文缺失。');
-    const reader = response.body.getReader(); const blocks: Uint8Array[] = []; let size = 0;
-    try {
-      while (true) {
-        if (requestSignal.aborted) staleRequest();
-        const { done, value } = await reader.read(); if (done) break;
-        size += value.byteLength; if (size > 1024 * 1024) throw new ApiError('同步页面超过大小限制。');
-        blocks.push(value);
-      }
-      const bytes = new Uint8Array(size); let offset = 0; for (const block of blocks) { bytes.set(block, offset); offset += block.byteLength; }
-      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as T;
-    } finally { void reader.cancel().catch(() => {}); }
-  });
+  return request(path, { authenticated: true, signal }, (response, active) => boundedJson<T>(response, active, 1024 * 1024));
 }
 export async function getSnapshotPage(pageToken: string | null = null, signal?: AbortSignal): Promise<SnapshotPage> {
   const scope = epoch, user = activeSession?.user.id;
@@ -514,22 +515,108 @@ export async function downloadMedia(media: MediaRef, signal: AbortSignal, observ
 }
 
 const repository = 'ZhezhengJiuhan/keepsite_network-coding';
-export type AndroidRelease = { version: string; notes: string; size?: number; url?: string };
-type ReleaseAsset = { name?: string; state?: string; size?: number; browser_download_url?: string };
+const releaseSigner = 'a13e743fd6754fddbe15c96e602d6bec10c6ba85019ea3c73488df25a802ca04';
+const releaseEndpoints = {
+  GitHub: `https://api.github.com/repos/${repository}/releases/latest`,
+  S3: '/api/android/releases/latest',
+};
+type ReleaseSource = keyof typeof releaseEndpoints;
+export type AndroidRelease = {
+  source: ReleaseSource; version: string; notes: string; size?: number; url?: string;
+  sha256?: string; mirrorUrl?: string;
+};
+const validApkSize = (size: unknown): size is number => integer(size, 1) && size <= 256 * 1024 * 1024;
+// Older GitHub tags include v2 and v0.1. A missing minor or patch component compares as zero.
+const officialTag = /^v?(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){0,2}$/;
+function compareVersions(left: string, right: string) {
+  const parts = (version: string) => version.replace(/^v/, '').split('.').map(Number);
+  const a = parts(left), b = parts(right);
+  return a[0] - b[0] || (a[1] ?? 0) - (b[1] ?? 0) || (a[2] ?? 0) - (b[2] ?? 0);
+}
 
-export async function latestAndroidRelease(signal: AbortSignal): Promise<AndroidRelease | null> {
-  const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
-    signal, credentials: 'omit', cache: 'no-cache',
+function githubRelease(data: Record<string, unknown>): AndroidRelease {
+  const version = data.tag_name;
+  if (typeof version !== 'string' || !officialTag.test(version) || !Array.isArray(data.assets) || data.assets.length > 100)
+    throw new Error('GitHub 版本信息无效。');
+  const release: AndroidRelease = { source: 'GitHub', version, notes: typeof data.body === 'string' ? data.body : '' };
+  const apks = data.assets.filter(item => item?.state === 'uploaded' && typeof item.name === 'string' && /\.apk$/i.test(item.name)
+    && !/(?:^|[._-])(?:debug|unsigned|androidtest|tests?)(?:[._-]|$)/i.test(item.name));
+  if (!apks.length) return release;
+  const asset = apks[0];
+  const url = `https://github.com/${repository}/releases/download/${version}/${asset.name}`;
+  const expectedName = `keepsite-v${version.replace(/^v/, '')}-android.apk`;
+  if (apks.length !== 1 || !validApkSize(asset.size) || asset.browser_download_url !== url
+      || (asset.name !== 'keepsite.apk' && asset.name !== expectedName))
+    throw new Error('GitHub 安装包信息无效。');
+  const sha256 = typeof asset.digest === 'string' ? /^sha256:([0-9a-f]{64})$/.exec(asset.digest)?.[1] : undefined;
+  return { ...release, size: asset.size, url, sha256 };
+}
+
+function mirrorRelease(data: Record<string, unknown>): AndroidRelease {
+  const { versionName, versionCode, bytes, sha256, artifact, sourceCommit, notes } = data;
+  if (data.applicationId !== 'io.github.youxiangyu.keepsite' || data.certificateSha256 !== releaseSigner
+      || data.apiBaseUrl !== 'https://keepsite.space' || data.minSdk !== 26
+      || typeof versionName !== 'string' || !officialTag.test(versionName) || versionName.startsWith('v')
+      || versionName.split('.').length !== 3 || !integer(versionCode, 1) || versionCode > 2_147_483_647
+      || artifact !== `keepsite-v${versionName}-android.apk` || !validApkSize(bytes)
+      || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)
+      || typeof sourceCommit !== 'string' || !/^[0-9a-f]{40}$/.test(sourceCommit)
+      || typeof notes !== 'string' || [...notes].length > 20_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f]|x-amz-/i.test(notes))
+    throw new Error('S3 版本信息无效。');
+  // Only the server can issue a temporary S3 URL. Ignore download links supplied by the manifest.
+  return { source: 'S3', version: 'v' + versionName, notes, size: bytes, sha256, url: `/api/android/releases/${sha256}/${artifact}` };
+}
+
+async function readRelease(source: ReleaseSource, signal: AbortSignal) {
+  const response = await fetch(releaseEndpoints[source], {
+    signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`GitHub 返回 HTTP ${response.status}，请稍后重试。`);
-  const release = await response.json();
-  if (release.draft || release.prerelease) return null;
-  if (typeof release.tag_name !== 'string' || !release.tag_name.trim() || !Array.isArray(release.assets))
-    throw new Error('GitHub 返回的版本信息不完整。');
-  const asset = release.assets.find((item: ReleaseAsset) => item && item.state === 'uploaded' && Number(item.size) > 0
-    && typeof item.name === 'string' && /\.apk$/i.test(item.name)
-    && typeof item.browser_download_url === 'string'
-    && item.browser_download_url.startsWith(`https://github.com/${repository}/releases/download/`));
-  return { version: release.tag_name, notes: typeof release.body === 'string' ? release.body : '', ...(Number.isSafeInteger(asset?.size) ? { size: asset.size } : {}), url: asset?.browser_download_url };
+  if (response.status !== 200) throw new Error(`${source} 返回 HTTP ${response.status}。`);
+  const data = await boundedJson<Record<string, unknown>>(response, signal, (source === 'S3' ? 128 : 256) * 1024);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${source} 版本信息无效。`);
+  if (data.draft === true || data.prerelease === true) return null;
+  if ((data.draft !== undefined && data.draft !== false) || (data.prerelease !== undefined && data.prerelease !== false))
+    throw new Error(`${source} 发布状态无效。`);
+  return source === 'GitHub' ? githubRelease(data) : mirrorRelease(data);
+}
+
+async function probeRelease(source: ReleaseSource, parent: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  parent.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 4000);
+  const interrupted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(new Error(`${source} 查询超时。`)), { once: true });
+  });
+  try {
+    return await Promise.race([readRelease(source, controller.signal), interrupted]);
+  } catch (reason) {
+    if (reason instanceof TypeError || reason instanceof SyntaxError) throw new Error(`${source} 暂时不可用。`);
+    throw reason;
+  } finally {
+    clearTimeout(timeout);
+    parent.removeEventListener('abort', abort);
+    abort();
+  }
+}
+
+export async function latestAndroidRelease(signal: AbortSignal): Promise<AndroidRelease | null> {
+  if (signal.aborted) staleRequest();
+  // Only metadata is raced. The APK is fetched once, after the visitor activates the selected link.
+  const [github, mirror] = await Promise.allSettled([probeRelease('GitHub', signal), probeRelease('S3', signal)]);
+  if (signal.aborted) staleRequest();
+  const primary = github.status === 'fulfilled' ? github.value : null;
+  const backup = mirror.status === 'fulfilled' ? mirror.value : null;
+  if (primary?.url && (!backup || compareVersions(primary.version, backup.version) >= 0)) {
+    if (backup && primary.version.replace(/^v/, '') === backup.version.slice(1) &&
+        primary.size === backup.size && primary.sha256 && primary.sha256 === backup.sha256) {
+      return { ...primary, mirrorUrl: backup.url };
+    }
+    return primary;
+  }
+  if (backup) return backup;
+  const errors = [github, mirror].flatMap(r => r.status === 'rejected' ? [errorMessage(r.reason)] : []);
+  if (errors.length) throw new Error(errors.join(' ') + ' 请稍后重试。');
+  return primary;
 }

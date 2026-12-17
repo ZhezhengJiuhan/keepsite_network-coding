@@ -6,6 +6,12 @@
 
 2026-10-24 改名为 lowercase `keepsite`：Web 使用 `keepsite-media-cache-v1` 图片缓存及 `X-Keepsite-Client` 请求头，与后端新 cookie 协议同步。旧 IndexedDB 仅为可回收媒体缓存，保留原样且不读取、不自动删除；新缓存通过同账号授权媒体读取重新填充。切换后需用原登录方式重新登录，同一服务端账号和已保存记录保持不变。尚未提交的页面草稿应在刷新或切换前完成保存并确认，改名不提供未提交草稿恢复保证。
 
+## 宣传图与下载页
+
+日场和晚场原图保存在 `artwork/`，官网仅使用 `public/cinema/` 下的 WebP。桌面输出 1710 × 570，手机按 76% 横向焦点裁出 1560 × 724 后缩为 960 × 446。功能示例取自 `public/guide/` 前五张图，预览宽 360。使用 FFmpeg 的 libwebp 编码器、Lanczos 缩放和压缩等级 6，风景图质量 70，示例图质量 81。请勿用这些缩略图替换游客示例原图，原图的摘要用于跨端识别。
+
+`/download/android` 并行查询公开 GitHub Releases 与本站 `/api/android/releases/latest`。下载页使用稳定的站内链接，临时 S3 签名只在下载时生成。私有媒体接口与登录凭据不参与公开版本查询。
+
 ## 运行边界
 
 - 页面：`/tickets`、`/tickets/new`、`/tickets/:id`、`/tickets/:id/edit`、`/devices`。浏览器刷新、直接链接和前进后退可用；生产入口不加载模拟手机运行时。

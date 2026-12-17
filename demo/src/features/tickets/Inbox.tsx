@@ -36,7 +36,7 @@ export default function Inbox({ tickets, notice }: { tickets: Ticket[]; notice: 
     </button>
     <WebDialog title="站内信" open={open} onOpenChange={setOpen}>
       <section className="inbox">
-        <div className="inbox-edition"><b><Sparkle weight="fill" /> 新版票夹 · 0.2.2</b>
+        <div className="inbox-edition"><b><Sparkle weight="fill" /> 新版票夹 · 0.2.3</b>
           <p>{enabled ? '点亮星标，把喜欢的电影放在首页。收藏夹可以按旅行、朋友或主题整理。'
             : '点年份或月份回看电影。在票夹右上角可以切换大图和紧凑视图。'}</p></div>
         {notice && <div className="inbox-notice"><b>系统提醒</b><p>{notice}</p></div>}
