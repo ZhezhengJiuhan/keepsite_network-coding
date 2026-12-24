@@ -22,8 +22,15 @@
         android:layout_width="match_parent" android:layout_height="3dp" android:indeterminate="true" />
     <LinearLayout android:id="@+id/updateOffer" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone" android:paddingHorizontal="12dp" />
-    <FrameLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
-    <LinearLayout android:id="@+id/navigation" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="12dp" android:paddingTop="8dp"
-        android:paddingBottom="4dp" android:elevation="12dp" android:background="@drawable/navigation_background" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
+        <FrameLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="match_parent" />
+        <LinearLayout android:id="@+id/navigation" android:layout_width="236dp" android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="10dp"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp"
+            android:background="@drawable/navigation_background"
+            android:paddingVertical="2dp" android:elevation="5dp" />
+    </FrameLayout>
+    <FrameLayout android:id="@+id/selectionTray" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:visibility="gone" android:background="@color/mv_panel" android:paddingHorizontal="12dp" android:elevation="4dp" />
 </LinearLayout>

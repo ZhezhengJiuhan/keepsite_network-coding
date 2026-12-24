@@ -5,6 +5,11 @@
     <string name="journal_night">切换到夜场</string>
     <string name="journal_day">切换到日场</string>
     <string name="journal_selection">已选 %1$d 张</string>
+    <string name="journal_count">%1$d 张</string>
+    <string name="journal_results">找到 %1$d 张 · 共 %2$d 张</string>
+    <string name="journal_carousel_count">%1$d / %2$d</string>
+    <string name="journal_scope_label">%1$s · %2$d 张　查看全部</string>
+    <string name="journal_album_membership">%1$s · %2$s</string>
     <string name="journal_note_count">备注 · %1$d / %2$d</string>
     <string name="journal_expiry_short">游客 · %1$s 到期　绑定 ›</string>
     <string name="journal_expiry">游客票夹 · %1$s 到期　 绑定保留 ›</string>

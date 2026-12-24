@@ -59,9 +59,8 @@ export default function TicketEditor({ tickets, copy, onCopy, busy, runMutation,
   useLayoutEffect(() => {
     const root = page.current;
     const footer = actions.current;
-    const workspace = root?.closest<HTMLElement>('.workspace');
     const navigation = root?.closest('.keepsite-shell')?.querySelector<HTMLElement>('.app-header nav');
-    if (!root || !footer || !workspace || !navigation) return;
+    if (!root || !footer || !navigation) return;
     const viewport = window.visualViewport;
     let frame = 0;
     let closed = false;
@@ -106,7 +105,6 @@ export default function TicketEditor({ tickets, copy, onCopy, busy, runMutation,
       root.style.setProperty('--editor-focus-gap', compact ? '4px' : '16px');
       const covered = compact ? bottomInset + 4 : normalHeight + bottomInset + 16;
       root.style.setProperty('--editor-covered-height', `${covered}px`);
-      root.style.setProperty('--editor-bottom-space', `${Math.max(0, covered - parseFloat(getComputedStyle(workspace).paddingBottom))}px`);
     };
     const schedule = () => { if (!closed && !frame) frame = requestAnimationFrame(() => { frame = 0; measure(); }); };
     const observer = new ResizeObserver(schedule);

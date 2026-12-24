@@ -78,14 +78,14 @@ class UpdateDevicePortsInstrumentedTest {
     }
     private fun auditTasks(directory: File, destination: String, tasks: List<UpdateTask>, stage: String) {
         val value = JSONObject().put("time", System.currentTimeMillis()).put("stage", stage).put("destination", destination)
-            .put("tasks", JSONArray(tasks.map { JSONObject().put("id", it.id).put("source", it.source).put("destination", it.destination ?: JSONObject.NULL)
+            .put("tasks", JSONArray(tasks.map { JSONObject().put("id", it.id).put("destination", it.destination ?: JSONObject.NULL)
                 .put("phase", it.phase.name).put("bytes", it.downloaded) }))
             .put("matchingIds", JSONArray(tasks.filter { it.destination == destination }.map { it.id }))
         File(directory, "dm-ids.jsonl").appendText(value.toString() + "\n")
     }
     private fun taskJson(entry: UpdateEntry, task: UpdateTask) = JSONObject().put("id", task.id).put("token", entry.token)
         .put("destination", entry.destination).put("localUri", task.destination ?: JSONObject.NULL).put("phase", task.phase.name)
-        .put("bytes", task.downloaded).put("total", task.total).put("source", task.source).put("reason", task.reason)
+        .put("bytes", task.downloaded).put("total", task.total).put("source", entry.snapshot.checked().first.apk.url).put("reason", task.reason)
 
     @Suppress("DEPRECATION")
     @Test fun enqueuePublicWhileOffline() {

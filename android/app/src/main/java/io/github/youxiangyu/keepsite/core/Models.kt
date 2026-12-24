@@ -55,7 +55,10 @@ data class Session(
     val guestExpiresAt: Long? = null,
 ) { val authenticated get() = userId != null }
 
-data class Capabilities(val processing: Boolean, val cloudStorage: Boolean, val processingReason: String?)
+data class Capabilities(
+    val processing: Boolean, val cloudStorage: Boolean, val processingReason: String?,
+    val collections: Boolean = false,
+)
 data class Receipt(val serverId: String, val operationId: String, val committedCursor: Long)
 data class CacheInfo(val bytes: Long = 0, val files: Int = 0, val limit: Long = CACHE_BYTES, val error: String = "", val readable: Boolean = true)
 data class DeviceView(val peerId: String, val label: String, val platform: String? = null, val cacheCount: Int? = null)
@@ -88,6 +91,7 @@ data class AppState(
     val coverPreference: String? = null,
     val coverPreferenceError: String = "", val lastSyncMillis: Long = 0,
     val feedback: LibraryFeedback? = null,
+    val catalog: TicketCatalog? = null, val catalogError: String = "",
 )
 
 /** UI calls are non-blocking. Listener/media callbacks are delivered on the main thread. */
@@ -97,6 +101,8 @@ interface AppController : Closeable {
     fun setForeground(foreground: Boolean)
     fun refresh()
     fun refreshLibrary() = refresh()
+    fun refreshCatalog()
+    fun saveCatalog(value: TicketCatalog)
     fun startGuest()
     fun login(email: String, password: String)
     fun register(submission: AuthSubmission, password: String)
@@ -114,16 +120,17 @@ interface AppController : Closeable {
     fun logout()
     fun clearNotice()
     fun newDraft()
+    fun newPhotoDraft(uri: Uri, owner: String)
     fun editDraft(ticketId: String)
-    fun setDraftFields(fields: TicketFields)
-    fun setDraftNote(value: String)
-    fun resolveNoteConflict(latest: String, keepDraft: Boolean)
-    fun selectPhoto(uri: Uri)
-    fun saveDraft()
-    fun discardDraft()
-    fun deleteTickets(tickets: List<Ticket>)
-    fun retryProcessing(ticketId: String)
-    fun clearCache()
+    fun setDraftFields(fields: TicketFields, owner: String, operation: String)
+    fun setDraftNote(value: String, owner: String, operation: String)
+    fun resolveNoteConflict(latest: String, keepDraft: Boolean, owner: String, operation: String)
+    fun selectPhoto(uri: Uri, owner: String, operation: String)
+    fun saveDraft(owner: String, operation: String)
+    fun discardDraft(owner: String, operation: String)
+    fun deleteTickets(owner: String, tickets: List<Ticket>, expectedCollectionVersion: String? = null)
+    fun retryProcessing(owner: String, ticketId: String)
+    fun clearCache(owner: String)
     fun setPeerEnabled(enabled: Boolean)
     fun loadMedia(media: MediaRef, listener: (MediaLoad) -> Unit): Closeable
 }

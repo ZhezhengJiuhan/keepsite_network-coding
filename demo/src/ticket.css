@@ -78,7 +78,9 @@
 .original-photo summary { font-size: 14px; color: var(--accent); padding-block: 14px; }
 
 /* Editing fits the browser visual viewport. The measured action bar follows the keyboard. */
-.ticket-editor-page { padding-bottom: var(--editor-bottom-space, 84px); min-width: 0; }
+/* Keep all clearance on the form so resizing never mixes desktop and phone page padding. */
+.workspace:is([data-page="new"], [data-page="edit"]) { padding-bottom: 0; }
+.ticket-editor-page { padding-bottom: var(--editor-covered-height, 96px); min-width: 0; }
 .ticket-editor-page :is(input,textarea,.form-error,.ticket-fields > .secondary-button) {
   scroll-margin-block: calc(var(--editor-viewport-top, 0px) + var(--editor-focus-gap, 16px)) var(--editor-covered-height, 160px);
 }
@@ -136,10 +138,19 @@
   .ticket-editor > fieldset { grid-template-columns: minmax(0,1fr); gap: 15px; margin-top: 18px; }
   .ticket-fields { gap: 14px; }
   .ticket-editor .upload-card { max-height: min(235px, 31dvh); min-height: 166px; }
+  .ticket-editor .upload-card:not(:has(img)) {
+    min-height: 94px; max-height: none; aspect-ratio: auto; padding: 14px;
+  }
+  .upload-card:not(:has(img)) > span {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+    justify-items: start; text-align: left; gap: 3px 14px;
+  }
+  .upload-card:not(:has(img)) svg { grid-row: 1 / 4; margin: 0; width: 34px; height: 34px; }
+  .upload-card:not(:has(img)) strong { font-size: 16px; }
   .upload-card .drag-hint { display: none; }
   .ticket-editor-page h1 { margin-bottom: 6px; font-size: 27px; }
   .ticket-editor-page .eyebrow { display: none; }
-  .ticket-editor-actions { padding: 12px 18px; }
+  .ticket-editor-actions { padding-inline: 18px; }
   .ticket-editor-actions > .primary-button { flex: 1 1 160px; }
   .ticket-editor-actions .saving-stage { flex-basis: 100%; text-align: center; }
   .ticket-editor-actions[data-layout='compact'] .saving-stage { display: none; }

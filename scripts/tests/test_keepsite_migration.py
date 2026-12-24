@@ -90,7 +90,7 @@ def test_execute_preserves_accounts_auth_media_backups_and_source(original):
             assert db.execute(query).fetchall() == expected
     for name in ("objects/media/original.png", "objects/media/poster.jpg", "exports/account.zip", "migration/source-schema2.sqlite3"):
         assert (destination / name).read_bytes() == (source / name).read_bytes()
-    converted = (destination / "keepsite-migration/keepsite.env").read_text()
+    converted = (destination / "keepsite-migration/keepsite.env").read_text(encoding="utf-8")
     assert f"KEEPSITE_DATA_DIR={destination.as_posix()}" in converted
     assert "MEMOVERSE_" not in converted
     assert "KEEPSITE_S3_BUCKET=memoverse-real-private-bucket" in converted

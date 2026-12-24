@@ -10,6 +10,10 @@ export interface ListContext {
   allMonths?: true;
   filter?: TicketFilter;
   day?: string;
+  scope?: string;
+}
+function validScope(value: string | null): value is string {
+  return !!value && /^(?:stars|album-[A-Za-z0-9_-]{1,120}|(?!0000)\d{4}(?:-(?:0[1-9]|1[0-2]))?)$/.test(value);
 }
 const validFilter = (value: string | null): value is TicketFilter =>
   value === 'notes' || value === 'incomplete' || value === 'originals';
@@ -38,7 +42,9 @@ export function listContext(path: string): ListContext | null {
     if (!pathname) return null;
     const searches = url.searchParams.getAll('search'), sorts = url.searchParams.getAll('sort');
     const filters = url.searchParams.getAll('filter'), days = url.searchParams.getAll('day');
+    const scopes = url.searchParams.getAll('scope');
     return { path: pathname, search: searches.length === 1 ? searches[0] : '', sort: sorts.length === 1 && (sorts[0] === 'oldest' || sorts[0] === 'showtime') ? sorts[0] : 'recent',
+      ...(pathname === '/tickets' && scopes.length === 1 && validScope(scopes[0]) ? { scope: scopes[0] } : {}),
       ...(filters.length === 1 && validFilter(filters[0]) ? { filter: filters[0] } : {}),
       ...(days.length === 1 && validDay(pathname, days[0]) ? { day: days[0] } : {}),
       ...(pathname.startsWith('/months/') && url.searchParams.get('origin') === 'months' ? { allMonths: true } : {}) };
@@ -49,6 +55,7 @@ export function listContext(path: string): ListContext | null {
 export function listPath(context: ListContext): string {
   const pathname = listPathname(context.path) ?? '/tickets', query = new URLSearchParams();
   if (context.search) query.set('search', context.search);
+  if (pathname === '/tickets' && validScope(context.scope ?? null)) query.set('scope', context.scope!);
   if (context.allMonths && pathname.startsWith('/months/')) query.set('origin', 'months');
   if (context.sort !== 'recent') query.set('sort', context.sort);
   if (context.filter) query.set('filter', context.filter);
@@ -64,7 +71,8 @@ function safeSource(path: string): string {
     if (url.origin !== routeOrigin || url.pathname !== rawPath) return '/tickets';
     const keys = [...url.searchParams.keys()];
     if (url.pathname === '/mine' || url.pathname === '/months') return keys.length ? '/tickets' : url.pathname;
-    if (!listPathname(rawPath) || rawPath === '/' || keys.some(key => !['search', 'sort', 'origin', 'filter', 'day'].includes(key)) ||
+    if (!listPathname(rawPath) || rawPath === '/' || keys.some(key => !['search', 'sort', 'origin', 'filter', 'day', 'scope'].includes(key)) ||
+      url.searchParams.has('scope') && (listPathname(rawPath) !== '/tickets' || !validScope(url.searchParams.get('scope'))) ||
       url.searchParams.has('day') && !validDay(rawPath, url.searchParams.get('day')) ||
       url.searchParams.has('filter') && !validFilter(url.searchParams.get('filter')) ||
       new Set(keys).size !== keys.length || url.searchParams.has('origin') && (!rawPath.startsWith('/months/') || url.searchParams.get('origin') !== 'months') ||

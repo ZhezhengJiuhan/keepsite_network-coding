@@ -8,13 +8,15 @@ import io.github.youxiangyu.keepsite.core.AppRepository
 import io.github.youxiangyu.keepsite.updates.AndroidUpdateRuntime
 import io.github.youxiangyu.keepsite.updates.HandoffKind
 
-data class ListPosition(val month: String?, val id: String, val index: Int, val offset: Int)
+data class ListPosition(val month: String?, val id: String?, val index: Int, val offset: Int)
 class UiViewModel internal constructor(application: Application, val controller: AppController) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, AppRepository(application))
     val updates = AndroidUpdateRuntime(application)
     val journal = JournalSettings(application)
     val selection = JournalSelection()
     var filter = JournalFilter.ALL
+    var scope: LibraryScope = LibraryScope.All
+    var featured: String? = null
     var day: String? = null
     var monthFrom = "mine"
     var detailExpanded = false
@@ -34,6 +36,7 @@ class UiViewModel internal constructor(application: Application, val controller:
     var afterDraftRoute = "library"
     var libraryAccount: String? = null
     var libraryQuery = ""
+    var searching = false
     var librarySort = 0
     var allMonths = false
     var transferDetails = false
@@ -41,7 +44,6 @@ class UiViewModel internal constructor(application: Application, val controller:
     var detailScroll = 0
     var listPosition: ListPosition? = null
     var feedback: io.github.youxiangyu.keepsite.core.LibraryFeedback? = null
-    var updatePickerOpen = false
     val updateRequests = mutableMapOf<String, HandoffKind>()
     var updateRequestsRestored = false
     override fun onCleared() { updates.close(); controller.close() }

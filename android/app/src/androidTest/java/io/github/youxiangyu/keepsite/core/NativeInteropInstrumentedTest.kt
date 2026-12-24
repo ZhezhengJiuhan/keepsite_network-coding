@@ -62,7 +62,7 @@ class NativeInteropInstrumentedTest {
         }
     }
     private fun clearCache(repository: AppRepository) {
-        main { repository.clearCache() }
+        main { repository.clearCache(requireNotNull(repository.snapshot().session?.userId)) }
         await("empty owned cache") {
             val state = repository.snapshot()
             state.busy.isEmpty() && state.cache.files == 0 && state.cache.bytes == 0L
@@ -230,7 +230,10 @@ class NativeInteropInstrumentedTest {
             main { repository.setPeerEnabled(false); repository.newDraft() }
             await("new draft") { repository.snapshot().draft != null }
             val fields = TicketFields(uniqueTitle, "Synthetic Cinema", "Hall 1", "A7", "2026-10-22T19:30")
-            main { repository.setDraftFields(fields); repository.selectPhoto(Uri.fromFile(photo)) }
+            val initial = repository.snapshot()
+            val draftOwner = requireNotNull(initial.session?.userId)
+            val draftOperation = requireNotNull(initial.draft?.operationId)
+            main { repository.setDraftFields(fields, draftOwner, draftOperation); repository.selectPhoto(Uri.fromFile(photo), draftOwner, draftOperation) }
             await("durable photo draft") {
                 val state = repository.snapshot()
                 state.draft?.fields == fields && state.draft?.hasPhoto == true && state.busy.isEmpty()
@@ -249,19 +252,19 @@ class NativeInteropInstrumentedTest {
             val restoredPhoto = restored.previewFile ?: throw AssertionError("Restored draft photo missing")
             val validPhoto = restoredPhoto.readBytes()
             restoredPhoto.writeBytes(byteArrayOf(1, 2, 3))
-            main { repository.saveDraft() }
+            main { repository.saveDraft(draftOwner, restored.operationId) }
             await("local photo failure leaves the draft replaceable") {
                 val state = repository.snapshot()
                 state.busy.isEmpty() && state.error.isNotEmpty() && state.draft?.pendingConfirmation == false
             }
-            main { repository.selectPhoto(Uri.fromFile(photo)) }
+            main { repository.selectPhoto(Uri.fromFile(photo), draftOwner, restored.operationId) }
             await("replace photo after failed preparation") {
                 val state = repository.snapshot()
                 state.busy.isEmpty() && state.draft?.uploadId != restored.uploadId && state.draft?.hasPhoto == true
             }
             assertArrayEquals(validPhoto, repository.snapshot().draft!!.previewFile!!.readBytes())
             val createCursor = repository.snapshot().cursor
-            main { repository.saveDraft() }
+            main { repository.saveDraft(draftOwner, restored.operationId) }
             await("created ticket write barrier", 60_000) {
                 val state = repository.snapshot()
                 state.draft == null && state.busy.isEmpty() && state.cursor > createCursor && state.tickets.any { it.fields.title == uniqueTitle }
@@ -271,11 +274,11 @@ class NativeInteropInstrumentedTest {
             assertEquals(fields, created.fields)
             main { repository.editDraft(created.id) }
             await("edit draft") { repository.snapshot().draft?.ticketId == created.id }
-            main { repository.setDraftFields(fields.copy(hall = "Hall 2")) }
-            await("edited field") { repository.snapshot().draft?.fields?.hall == "Hall 2" }
             val editId = repository.snapshot().draft!!.operationId
+            main { repository.setDraftFields(fields.copy(hall = "Hall 2"), draftOwner, editId) }
+            await("edited field") { repository.snapshot().draft?.fields?.hall == "Hall 2" }
             val editCursor = repository.snapshot().cursor
-            main { repository.saveDraft() }
+            main { repository.saveDraft(draftOwner, editId) }
             await("updated ticket write barrier", 60_000) {
                 val state = repository.snapshot()
                 state.draft == null && state.busy.isEmpty() && state.cursor > editCursor && state.tickets.any { it.id == created.id && it.version > created.version }
@@ -290,17 +293,18 @@ class NativeInteropInstrumentedTest {
             logout(repository); login(repository, "bob")
             main { repository.editDraft(created.id) }
             await("draft before concurrent deletion") { repository.snapshot().draft?.ticketId == created.id }
-            main { repository.setDraftFields(edited.fields.copy(hall = "Deleted while editing")) }
+            val operation = requireNotNull(repository.snapshot().draft).operationId
+            main { repository.setDraftFields(edited.fields.copy(hall = "Deleted while editing"), draftOwner, operation) }
             await("changed draft before concurrent deletion") { repository.snapshot().draft?.fields?.hall == "Deleted while editing" }
             val rejectedDraft = repository.snapshot().draft!!
             val deletionCursor = repository.snapshot().cursor
-            main { repository.deleteTickets(listOf(repository.snapshot().tickets.single { it.id == created.id })) }
+            main { repository.deleteTickets(draftOwner, listOf(repository.snapshot().tickets.single { it.id == created.id })) }
             await("deleted ticket write barrier", 60_000) {
                 val state = repository.snapshot()
                 state.busy.isEmpty() && state.cursor > deletionCursor && state.tickets.none { it.id == created.id }
             }
             assertAccountCannotRead(created.original)
-            main { repository.saveDraft() }
+            main { repository.saveDraft(draftOwner, rejectedDraft.operationId) }
             await("deleted ticket rejects save without trapping the draft") {
                 val state = repository.snapshot()
                 state.busy.isEmpty() && state.error.isNotEmpty() && state.draft?.pendingConfirmation == false
@@ -319,13 +323,13 @@ class NativeInteropInstrumentedTest {
                 state.ready && state.draft?.operationId == rejectedDraft.operationId && state.draft?.pendingConfirmation == false
             }
             assertEquals(rejectedDraft.fields, repository.snapshot().draft!!.fields)
-            main { repository.discardDraft() }
+            main { repository.discardDraft(draftOwner, rejectedDraft.operationId) }
             await("rejected draft can be discarded") { repository.snapshot().draft == null }
             main { repository.newDraft() }
             await("new draft after deleted ticket rejection") { repository.snapshot().draft != null }
             assertNotEquals(rejectedDraft.operationId, repository.snapshot().draft!!.operationId)
             assertNull(repository.snapshot().draft!!.ticketId)
-            main { repository.discardDraft() }
+            main { repository.discardDraft(draftOwner, requireNotNull(repository.snapshot().draft).operationId) }
             await("new empty draft discarded") { repository.snapshot().draft == null }
             logout(repository)
             val triggered = AtomicBoolean()

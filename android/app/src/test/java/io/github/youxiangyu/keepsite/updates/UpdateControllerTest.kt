@@ -71,6 +71,38 @@ class UpdateControllerTest {
             downloads, files, packages)
     }
 
+    @Test fun staleMeteredButtonChecksTheCurrentTaskBeforeCancellingAnyBytes() {
+        val f = Fixture()
+        val core = f.controller()
+        val selected = snapshot()
+        val identity = selected.checked().first.identity
+        core.download(selected)
+        val task = f.downloads.values.single()
+        f.downloads.values[0] = task.copy(phase = DownloadPhase.PAUSED)
+        assertTrue(core.resume() is UpdateStatus.Transferring)
+        f.downloads.values[0] = task.copy(phase = DownloadPhase.SUCCESS)
+        assertTrue(core.recheckForRetry(100, identity, task.id, continueMetered = true) is UpdateStatus.Ready)
+        assertTrue(f.downloads.removed.isEmpty())
+        assertEquals(1, f.downloads.enqueues)
+        assertEquals(1, f.downloads.opens)
+        assertEquals(0, f.calls)
+    }
+
+    @Test fun onlyTheMatchingPausedDownloadCanBeRetiredForMeteredContinuation() {
+        val f = Fixture()
+        val core = f.controller()
+        val selected = snapshot()
+        val identity = selected.checked().first.identity
+        core.download(selected)
+        val task = f.downloads.values.single()
+        f.downloads.values[0] = task.copy(phase = DownloadPhase.PAUSED)
+        assertTrue(core.recheckForRetry(100, identity, task.id + 1, continueMetered = true) is UpdateStatus.Transferring)
+        assertTrue(f.downloads.removed.isEmpty())
+        assertTrue(core.recheckForRetry(101, identity, task.id, continueMetered = true) is UpdateStatus.Available)
+        assertEquals(listOf(task.id), f.downloads.removed)
+        assertEquals(1, f.calls)
+    }
+
     @Test fun successfulCheckCachesCandidateAcrossRecreationButFailedCheckDoesNotStartCooldown() {
         val f = Fixture(); f.failSource = true
         assertThrows(IOException::class.java) { f.controller().check(100) }; assertEquals(0, f.store.value.lastSuccess)

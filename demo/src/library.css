@@ -18,23 +18,6 @@
 .workspace[data-page="tickets"] .collection-tools { justify-content: space-between; margin-top: 16px; }
 .workspace[data-page="tickets"] .collection-search { width: min(40%,480px); }
 .workspace[data-page="tickets"] .collection-search input { font-size: 15px; }
-@media (max-width: 760px) {
-  .workspace[data-page="tickets"] { padding-top: 14px; }
-  .journal-heading { gap: 0 6px; margin-bottom: 12px; }
-  .journal-heading .collection-title { min-width: 0; gap: 2px 8px; flex-wrap: wrap; flex-direction: row; align-items: baseline; }
-  .journal-heading .collection-title h1 { font-size: 26px; }
-  .journal-heading .collection-count { font-size: 12px; }
-  .journal-heading .guest-reminder { gap: 12px; font-size: 12px; }
-  .journal-heading .guest-reminder a { margin-left: auto; }
-  .journal-actions { gap: 5px; }
-  .journal-actions .shuffle { padding: 6px 12px; font-size: 14px; min-height: 42px; gap: 6px; }
-  .workspace[data-page="tickets"] .collection-search { flex-basis: 100%; width: 100%; }
-  .workspace[data-page="tickets"] .collection-search input { font-size: 16px; }
-  .workspace[data-page="tickets"] .collection-tools { gap: 8px; margin-top: 12px; }
-}
-@media (max-width: 430px) {
-  .journal-heading .collection-title { flex-direction: column; gap: 0; min-height: 53px; }
-}
 /* First-run walkthrough, kept outside the collection. */
 .library-guide {
   position: relative; display: flex; align-items: center; gap: clamp(16px, 2.3vw, 34px);
@@ -172,7 +155,7 @@
 @media (hover: hover) {
   .ticket-card a:hover h2, .recent-tickets a:hover h3 { color: var(--accent); }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+@media (min-width: 761px) and (hover: hover) and (prefers-reduced-motion: no-preference) {
   .ticket-card .ticket-image img { transition: transform .36s cubic-bezier(.2,.75,.25,1); }
   .ticket-card a:hover .ticket-image img { transform: scale(1.026); }
 }
@@ -239,78 +222,26 @@
   .ticket-card-copy { padding-inline: 14px; }
   .ticket-card h2 { font-size: 16px; }
 }
-@media (max-width: 760px) {
-  .collection-upload { display: none; }
-  .library-guide {
-    display: grid; grid-template-columns: 76px minmax(0,1fr); padding: 14px; gap: 8px 14px;
-    margin-bottom: 16px; align-items: center;
-  }
-  .guide-copy { grid-column: 2; }
-  .guide-meta { letter-spacing: .04em; }
-  .guide-copy h2 { font-size: 16px; margin: 3px 0 4px; }
-  .guide-copy p { font-size: 13px; }
-  .guide-example { width: auto; min-width: 0; }
-  .guide-photos img { width: 40px; height: 58px; }
-  .guide-photos img:only-child { width: 62px; height: 50px; }
-  .guide-actions { grid-column: 1/-1; gap: 14px; margin: 0; }
-  .guide-actions button { font-size: 13px; }
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 480px) {
+  .guide-actions button, .guide-copy p { font-size: 13px; }
   .guide-skip { margin-right: auto; }
-  .guide-actions .primary-button { padding: 8px 14px; }
-  .library-guide[data-step="1"] .guide-copy { grid-column: 1/-1; }
-  .library-guide[data-step="1"] .guide-actions { margin-left: 0; }
-  .guide-covers label { justify-content: center; flex: 1; padding: 6px 7px; gap: 6px; font-size: 13px; }
-  .guide-covers img { width: 36px; }
-  .collection-tools { gap: 12px; margin: 14px 0; }
-  .collection-title { align-items: center; flex: 0 0 auto; }
-  .collection-title h2 { font-size: 21px; }
+  .guide-covers label { justify-content: center; flex: 1; gap: 6px; font-size: 13px; }
   .collection-count { font-size: 13px; }
-  .collection-search { padding-inline: 12px; }
-  .collection-search input { font-size: 16px; min-height: 42px; }
-  .collection-search input::placeholder { font-size: 13px; }
-  .collection-search kbd { display: none; }
-  .tool-strip { width: 100%; gap: 4px; }
-  .collection-sort select { padding-left: 0; font-size: 14px; }
-  .filter-menu summary { padding-inline: 7px; }
-  .filter-options { right: auto; left: -80px; }
-  .view-switch { margin-left: auto; }
-  .view-switch .icon-button { min-width: 42px; min-height: 42px; }
-  .collection-tools .select-mode { min-width: 44px; padding-inline: 3px; }
-  .ticket-grid { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 14px; --extra-gap: 8; }
+  .collection-search input::placeholder { font-size: 14px; }
+  .ticket-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .ticket-grid:not([data-list]) .ticket-card-copy { display: block; }
-  .ticket-card-copy { padding: 11px 12px 12px; }
-  .ticket-card-copy::before, .ticket-card-copy::after { width: 10px; height: 10px; top: -5px; }
-  .ticket-card-copy::before { left: -5px; }
-  .ticket-card-copy::after { right: -5px; }
   .ticket-card h2 { font-size: 15px; font-weight: 600; }
   .ticket-card p { font-size: 12px; line-height: 1.5; }
   .ticket-card .ticket-cinema { display: none; }
   .ticket-card[data-searching] .ticket-cinema { display: block; }
   .ticket-card .ticket-date { margin-top: 3px; }
   .ticket-card .ticket-image { max-height: none; }
-  .ticket-card .has-note { right: 12px; top: 12px; }
   .ticket-grid[data-list] .ticket-card > a { gap: 13px; padding: 13px 0; grid-template-columns: 68px minmax(0,1fr) 36px; }
   .ticket-grid[data-list] .ticket-card-copy { display: block; }
-  .ticket-grid[data-list] .ticket-card p { margin-top: 4px; font-size: 12px; }
+  .ticket-grid[data-list] .ticket-card p { margin-top: 4px; }
   .ticket-grid[data-list] .ticket-card .has-note { position: absolute; right: 4px; top: 0; }
-  .selection-bar { bottom: calc(72px + env(safe-area-inset-bottom)); font-size: 13px; gap: 4px; padding: 6px 9px; }
-  .selection-bar .danger-button { padding-inline: 10px; font-size: 14px; }
+  .selection-bar { font-size: 13px; gap: 4px; }
   .selection-bar small { display: none; }
   .selection-bar small[data-limit] { display: block; order: 1; width: 100%; }
-  .select-ticket { scroll-margin-bottom: calc(158px + env(safe-area-inset-bottom)); }
-  .grid-interaction[data-selecting] { margin-bottom: 82px; }
   .select-ticket span { top: 10px; right: 10px; width: 24px; height: 24px; }
-}
-@media (max-width: 430px) {
-  .filter-menu summary span { display: none; }
-  .filter-menu summary[data-active="true"]::after { content: ""; width: 5px; height: 5px; background: var(--accent); border-radius: 50%; }
-  .collection-title:has(.collection-count[data-searching]) { flex-direction: column; align-items: start; gap: 0; }
-  .collection-count[data-searching] { font-size: 12px; }
-  .collection-tools .collection-search { min-width: 128px; }
-}
-@media (max-width: 359px) {
-  .tool-strip { gap: 0; }
-  .collection-sort select { padding-right: 16px; font-size: 13px; }
-  .collection-sort svg { right: 1px; }
-  .view-switch .icon-button { min-width: 40px; }
-  .guide-covers img { display: none; }
 }

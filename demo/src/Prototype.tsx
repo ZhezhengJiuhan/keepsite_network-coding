@@ -13,6 +13,9 @@ import TicketDetails from './features/tickets/TicketDetails';
 import DevicesPage from './features/tickets/DevicesPage';
 import { CoverContext, useCoverPreference } from './features/tickets/coverPreference';
 import LibraryView from './features/tickets/LibraryView';
+import { CatalogProvider, useCatalog } from './features/tickets/AlbumCatalog';
+import { emptyFields } from './data';
+import { useTicketLayout } from './features/tickets/MobileLibrary';
 import LibraryGuide, { useLibraryGuide } from './features/tickets/LibraryGuide';
 import type { GridAnchor } from './features/tickets/TicketGrid';
 import MinePage, { MonthsPage } from './features/tickets/MinePage';
@@ -24,8 +27,10 @@ import './prototype.css';
 import './library.css';
 import './account.css';
 import './ticket.css';
+import './mobile-library.css';
+import './screenings.css';
 
-const mobileNavigation = window.matchMedia('(max-width: 760px)');
+const mobileNavigation = window.matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 480px)');
 function subscribeToNavigationLayout(onChange: () => void) {
   mobileNavigation.addEventListener('change', onChange);
   return () => mobileNavigation.removeEventListener('change', onChange);
@@ -42,18 +47,20 @@ export default function Prototype({ session }: { session: SignedInSession }) {
   const guide = useLibraryGuide(session.user.id);
   const coverPreference = coverSetting.preference;
   const collection = ticketCollections(data.tickets), tickets = collection.tickets;
+  const albums = useCatalog(session.user.id, ready && capabilities?.collections === true, data.tickets, path);
   const item = 'id' in route ? tickets.find(ticket => ticket.id === route.id) : undefined;
   const background = useBackdropPreference(session.user.id, tickets);
   const artwork = route.type === 'tickets' && coverPreference !== null ? posterArt(background.pinned)
     : route.type === 'detail' && background.follow && coverPreference === 'poster' ? posterArt(item) : undefined;
-  const [deleting, setDeleting] = useState<{ targets: Ticket[]; operationId: string; onDeleted?: () => void }>();
+  const [deleting, setDeleting] = useState<{ targets: Ticket[]; operationId: string; onDeleted?: () => void; expectedCollectionVersion?: string }>();
   const versions = deleting && new Map(tickets.map(ticket => [ticket.id, ticket.version]));
-  const deletionChanged = deleting && versions && deleting.targets.some(ticket => versions.get(ticket.id) !== ticket.version);
+  const catalogChanged = !!deleting?.expectedCollectionVersion && albums.version !== deleting.expectedCollectionVersion;
+  const deletionChanged = catalogChanged || deleting && versions && deleting.targets.some(ticket => versions.get(ticket.id) !== ticket.version);
   const [actionError, setActionError] = useState('');
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [confirmGuestLogout, setConfirmGuestLogout] = useState(false);
   const guestExpiry = session.user.guestExpiresAt;
-  const [listView, setListView] = useState(false);
+  const [layout, setLayout] = useTicketLayout(session.user.id);
   const anchor = useRef<GridAnchor | undefined>(undefined);
   const [receipt, setReceipt] = useState('');
   useEffect(() => {
@@ -92,27 +99,27 @@ export default function Prototype({ session }: { session: SignedInSession }) {
       setConfirmGuestLogout(true);
     } else void logout();
   }, true);
-  const askDelete = (targets: Ticket[], onDeleted?: () => void) => {
+  const askDelete = (targets: Ticket[], onDeleted?: () => void, expectedCollectionVersion?: string) => {
     if (!targets.length || busy) return;
     setActionError('');
-    setDeleting({ targets, operationId: crypto.randomUUID(), onDeleted });
+    setDeleting({ targets, operationId: crypto.randomUUID(), onDeleted, expectedCollectionVersion });
   };
   const cancelDelete = () => {
     if (!busy) { setDeleting(undefined); setActionError(''); }
   };
   const remove = () => {
     if (!deleting || busy || deletionChanged) return;
-    const { targets, operationId, onDeleted } = deleting;
+    const { targets, operationId, onDeleted, expectedCollectionVersion } = deleting;
     const single = targets.length === 1 ? targets[0] : null;
     void runMutation(() => single
-      ? mutate('/api/tickets/' + encodeURIComponent(single.id), 'DELETE', { operationId, expectedVersion: single.version })
+      ? mutate('/api/tickets/' + encodeURIComponent(single.id), 'DELETE', { operationId, expectedVersion: single.version, expectedCollectionVersion })
       : mutate('/api/tickets/batch-delete', 'POST', {
-        operationId, ticketIds: targets.map(t => t.id), expectedVersions: Object.fromEntries(targets.map(t => [t.id, t.version])),
+        operationId, expectedCollectionVersion, ticketIds: targets.map(t => t.id), expectedVersions: Object.fromEntries(targets.map(t => [t.id, t.version])),
       }), {
       onStart: () => setActionError(''),
       onError: error => {
         setActionError(errorMessage(error));
-        if (error instanceof ApiError && error.status === 412) void retry();
+        if (error instanceof ApiError && error.status === 412) { void retry(); void albums.refresh(); }
       },
       onCancel: () => setActionError('删除结果待确认，请刷新票夹核对。'),
       onSuccess: () => {
@@ -143,18 +150,23 @@ export default function Prototype({ session }: { session: SignedInSession }) {
     const queryStart = path.indexOf('?');
     const context = listContext(canonicalPath + (queryStart < 0 ? '' : path.slice(queryStart)))!;
     const query = new URLSearchParams(path.split('?')[1] ?? '');
-    const initial = query.has('search') || query.has('sort') || query.has('filter') || query.has('day') ? context : { ...listContexts.current.get(context.path) ?? context, allMonths: context.allMonths };
+    const initial = query.has('search') || query.has('sort') || query.has('filter') || query.has('day') || query.has('scope') ? context : { ...listContexts.current.get(context.path) ?? context, allMonths: context.allMonths };
     const monthTickets = route.type === 'month' ? collection.months.find(group => group.month === route.month)?.tickets ?? [] : tickets;
-    content = <LibraryView key={path} listView={listView} setListView={setListView} anchor={anchor} refreshing={refreshing}
+    content = <LibraryView key={path} mobile={mobile} layout={layout} setLayout={setLayout} anchor={anchor} refreshing={refreshing}
+      notice={[storageError || syncError, albums.error, coverSetting.error,
+        guestExpiry ? '游客票夹将于 ' + new Date(guestExpiry).toLocaleString('zh-CN') + ' 到期，绑定账号后可保留。' : ''].filter(Boolean).join(' ')}
       onDelete={askDelete} guestNotice={guestNotice}
       backgroundControl={<BackgroundPicker tickets={tickets} preference={background} />}
-      guide={route.type === 'tickets' && <LibraryGuide guide={guide} setting={coverSetting} guest={!!guestExpiry} />}
+      guide={route.type === 'tickets' && <LibraryGuide mobile={mobile} guide={guide} setting={coverSetting} guest={!!guestExpiry} hasTickets={!!tickets.length} />}
       tickets={monthTickets} month={route.type === 'month' ? route.month : undefined} initial={initial}
       remember={value => listContexts.current.set(value.path, value)} busy={busy} retry={retry} />;
   } else if (route.type === 'mine') content = <MinePage user={session.user} collection={collection} logoutBusy={logoutBusy}
-    onLogout={requestLogout} onGuide={() => guide.setStep(0)} />;
+    onLogout={requestLogout} onGuide={() => {
+      listContexts.current.delete('/tickets');
+      guide.setStep(0);
+    }} />;
   else if (route.type === 'months') content = <MonthsPage months={collection.months} />;
-  else if (route.type === 'new' || route.type === 'edit') content = <>{back}
+  else if (route.type === 'new' || route.type === 'edit') content = <>{!mobile && back}
     <TicketEditor key={route.type === 'new' && copy ? copy.key : path.split('?')[0]}
       copy={route.type === 'new' ? copy : undefined}
       onCopy={draft => { setCopy({ ...draft, key: crypto.randomUUID() }); navigate('/tickets/new', true); }}
@@ -182,7 +194,14 @@ export default function Prototype({ session }: { session: SignedInSession }) {
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView();
     }}>跳到主要内容</a>
-    <AppHeader session={session} active={active} logout={requestLogout} logoutBusy={logoutBusy} />
+    <CatalogProvider state={albums}>
+    <AppHeader key={path} session={session} active={active} logout={requestLogout} logoutBusy={logoutBusy}
+      addPhoto={file => {
+        setCopy({ file, fields: emptyFields(), note: '', key: crypto.randomUUID() });
+        navigate('/tickets/new');
+      }}
+      editorReturn={mobile && (route.type === 'edit' || route.type === 'new') ? back : undefined}
+      navigationOnly={mobile && (route.type === 'tickets' || route.type === 'month' || route.type === 'detail' || route.type === 'edit' || route.type === 'new')} />
     {ready && artwork && <PosterBackdrop key={route.type + artwork.sha256} media={artwork} detail={route.type === 'detail'}
       clear={() => background.change({ ticketId: null })} />}
     <main className="workspace" data-page={route.type} id="main-content" aria-busy={busy}><div ref={heading} tabIndex={-1} className="page-focus-anchor" />
@@ -204,13 +223,15 @@ export default function Prototype({ session }: { session: SignedInSession }) {
       </p>}
       {ready ? content : <p role="status">正在读取票夹…</p>}
     </main>
+    </CatalogProvider>
     {deleting && <WebDialog title={deleting.targets.length === 1 ? '删除这张电影票？' : '删除选中的 ' + deleting.targets.length + ' 张电影票？'}
       open onOpenChange={value => { if (!value) cancelDelete(); }}>
       <ul className="delete-targets">{deleting.targets.map(({ id, fields }) =>
         <li key={id}>《{fields.title || '待补充片名'}》{fields.showtime.replace('T', ' ')} {fields.cinema}</li>)}</ul>
       <p>同一账号的其他设备也会移除所选电影票和备注。此操作无法撤销。</p>
-      {deletionChanged && !busy && <p className="form-error" role="alert">电影票已更新或移除，请取消后重新核对。</p>}
-      {actionError && <p className="form-error" role="alert">{actionError}</p>}
+      {deletionChanged && !busy && <p className="form-error" role="alert">{catalogChanged
+        ? '收藏已在其他设备更新，请取消后重新选择。' : '电影票已更新或移除，请取消后重新核对。'}</p>}
+      {actionError && !deletionChanged && <p className="form-error" role="alert">{actionError}</p>}
       <div className="action-row">
         <button className="secondary-button" disabled={busy} onClick={cancelDelete}>取消</button>
         <button className="danger-button" disabled={busy || deletionChanged} onClick={remove}>{busy ? '正在删除…' : '确认删除'}</button>

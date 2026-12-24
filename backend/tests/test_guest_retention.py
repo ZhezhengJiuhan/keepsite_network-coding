@@ -174,6 +174,9 @@ def test_expiry_uses_creation_time_preserves_other_owner_and_retries_cleanup(int
     assert trial["user"]["guestExpiresAt"] == (start + 7 * 86400) * 1000
     assert member_media["assetId"] == ticket(client, headers, "shared-with-member", "blue")["assetId"]
     private = ticket(client, headers, "trial-only", "red")
+    assert client.put("/api/account/collections", headers=headers, json={
+        "userId": trial["user"]["id"], "version": "empty",
+        "catalog": {"starred": ["trial-only"], "albums": []}}).is_success
     assert client.patch("/api/tickets/trial-only", headers=headers,
                         json={"operationId": "trial-note", "note": "temporary"}).is_success
     auth.clock = lambda: start + 7 * 86400 - 1
@@ -192,6 +195,7 @@ def test_expiry_uses_creation_time_preserves_other_owner_and_retries_cleanup(int
     with store.transaction() as db:
         assert not db.execute("SELECT 1 FROM users WHERE id=?", (trial["user"]["id"],)).fetchone()
         assert not db.execute("SELECT 1 FROM ticket_notes WHERE user_id=?", (trial["user"]["id"],)).fetchone()
+        assert not db.execute("SELECT 1 FROM ticket_collections WHERE user_id=?", (trial["user"]["id"],)).fetchone()
         recorded = {row[0] for row in db.execute("SELECT object_key FROM guest_media_cleanup")}
         assert "media/" + private["assetId"] + ".png" in recorded
         assert not db.execute("SELECT 1 FROM asset_grants WHERE user_id=?", (trial["user"]["id"],)).fetchone()
@@ -209,6 +213,9 @@ def test_verified_upgrade_revokes_guest_cookie_and_preserves_owner(integrated, m
     trial, headers = guest(client)
     sid = client.cookies.get(auth.cookie_name)
     media = ticket(client, headers, "guest-ticket", "red")
+    catalog = {"starred": ["guest-ticket"], "albums": [{"id": "a", "name": "旅行", "ticketIds": ["guest-ticket"]}]}
+    assert client.put("/api/account/collections", headers=headers, json={
+        "userId": trial["user"]["id"], "version": "empty", "catalog": catalog}).is_success
     assert client.put("/api/account/cover-preference", headers=headers, json={"coverPreference": "original"}).is_success
     before = account_snapshot(client)
     auth.clock = lambda: 1800003600
@@ -231,6 +238,7 @@ def test_verified_upgrade_revokes_guest_cookie_and_preserves_owner(integrated, m
     user = client.get("/api/auth/session").json()["user"]
     assert user["id"] == trial["user"]["id"] and user["email"] == provider.email and "guestExpiresAt" not in user
     assert account_snapshot(client) == before
+    assert client.get("/api/account/collections").json()["catalog"] == catalog
     assert client.get("/api/account/cover-preference").json()["coverPreference"] == "original"
     assert client.get(media["url"]).status_code == 200
     auth.clock = lambda: 1800000000 + 8 * 86400

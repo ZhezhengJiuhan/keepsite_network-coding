@@ -4,6 +4,21 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { sampleItem, media, pngHash, otherHash, otherPng, imageFixture, posterSource } from '../tests/web-fixtures.mjs';
 const password = 'abcdefgh';
+const mobileOptions = (page: Page) => page.getByRole('button', { name: '票夹选项' }).click();
+const closeOptions = (page: Page) => page.getByRole('dialog', { name: '票夹选项' }).getByRole('button', { name: '完成' }).click();
+const mobileSearch = (page: Page) => page.getByRole('button', { name: '搜索电影票' }).click();
+const skipTour = (page: Page) => page.getByRole('button', { name: '跳过教学' }).click();
+async function openEntry(page: Page) {
+  await page.getByRole('button', { name: '添加', exact: true }).click();
+  await page.getByRole('button', { name: '打开录入页' }).click();
+}
+async function chooseLayout(page: Page, name: string) {
+  await mobileOptions(page);
+  const button = page.getByRole('button', { name, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await closeOptions(page);
+}
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=', 'base64');
 function monthlyTickets() {
   return Array.from({ length: 14 }, (_, index) => ({ ...sampleItem(`month-${index}`),
@@ -31,7 +46,7 @@ async function mockApi(page: Page, options: { user?: string; configured?: boolea
   };
   const session = () => ({ authenticated: !!server.user, configured: server.configured, providers: { google: server.google, email: true },
     ...(server.user ? { user: { id: server.user, email: server.user === 'guest' ? '' : `${server.user}@example.test`, name: server.user, ...(server.user === 'guest' ? { guestExpiresAt: 1900000000000 } : {}) }, csrfToken: server.csrfToken ?? `csrf-${server.user}` } : {}) });
-  const capabilities = () => ({ processing: server.processing, processingUnavailableReason: server.processing ? null : '处理配置未就绪，请配置服务端识别。', deviceSync: !!options.deviceSync, cloudStorage: options.cloud !== false });
+  const capabilities = () => ({ processing: server.processing, processingUnavailableReason: server.processing ? null : '处理配置未就绪，请配置服务端识别。', deviceSync: !!options.deviceSync, cloudStorage: options.cloud !== false, collections: server.user.startsWith('catalog-') });
   const histories = new Map<string, { cursor: number; previous: Map<string, string>; changes: any[] }>();
   const sockets = new Set<{ user: string; send: (value: string) => void }>();
   const views = new Map<string, any>(); let snapshotCount = 0;
@@ -508,13 +523,325 @@ test('cancelling a drag restores the starting selection and long note errors dis
   await expect(page.getByRole('button', { name: '保存电影票' })).toBeEnabled();
 });
 
+test.describe('mobile collection tools', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  async function prepare(page: Page, teaching = false) {
+    const api = await mockApi(page, { user: 'catalog-alice' });
+    const examples = monthlyTickets();
+    for (const [index, ticket] of examples.entries()) {
+      const bytes = await readFile(join('public', 'guide', (index % 6 + 1) + '.png'));
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      api.mediaBytes.set(sha256, bytes);
+      ticket.media.original = { assetId: sha256, sha256, url: '/api/media/' + sha256, mimeType: 'image/png', size: bytes.length,
+        width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), cloudStatus: 'saved' };
+      if (index < 4) ticket.fields.showtime = ticket.fields.showtime.replace('2026', '2025');
+    }
+    api.data.set(api.user, { tickets: examples });
+    const server = { api, drop: false, version: 'empty', starred: [] as string[], albums: [] as any[] };
+    await page.route('**/api/account/collections*', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON();
+        expect(route.request().headers()['x-csrf-token']).toBe('csrf-catalog-alice');
+        expect(body.userId).toBe('catalog-alice');
+        if (body.version !== server.version) return route.fulfill({ status: 412, json: { detail: '收藏已在其他设备更新，请核对后再试。' } });
+        Object.assign(server, body.catalog, { version: 'r' + Date.now() });
+        if (server.drop) { server.drop = false; return route.abort(); }
+      }
+      await route.fulfill({ json: { userId: api.user, version: server.version, catalog: {
+        albums: server.albums.map(a => ({ ticketIds: a.ticketIds, name: a.name, id: a.id })), starred: server.starred,
+      } } });
+    });
+    await page.goto('/tickets');
+    if (!teaching) await skipTour(page);
+    await expect(page.locator('.feature-card .star-action')).toBeEnabled();
+    return server;
+  }
+
+  test('guide targets the real add and favorite controls without moving tickets', async ({ page }, info) => {
+    await prepare(page, true);
+    const hero = page.locator('.feature-card');
+    const top = (await hero.boundingBox())!.y;
+    const spotlight = async (selector: string) => {
+      const target = (await page.locator(selector).boundingBox())!;
+      await expect.poll(async () => {
+        const light = (await page.locator('.tour-focus').boundingBox())!;
+        return Math.abs(light.x - target.x + 4) + Math.abs(light.y - target.y + 4);
+      }).toBeLessThan(1);
+    };
+    await spotlight('.mobile-upload');
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '下一步' }).tap();
+    await spotlight('.feature-card .star-action');
+    await expect(page.getByRole('dialog')).toContainText('点星标');
+    await page.screenshot({ path: info.outputPath('guide-star.png'), animations: 'disabled' });
+    await page.getByRole('button', { name: '完成教学' }).tap();
+    expect(Math.abs((await hero.boundingBox())!.y - top)).toBeLessThan(1);
+    await expect(page.locator('.ticket-card')).toHaveCount(14);
+  });
+
+  test('a personal original remains uncropped with a separate caption after matching ends', async ({ page }) => {
+    const api = await mockApi(page, { user: 'a' });
+    const t = sampleItem('private-original');
+    const receipt = imageFixture(18, 108, 264);
+    api.mediaBytes.set(receipt.asset.sha256, receipt.bytes);
+    t.media.original = receipt.asset;
+    t.processing.status = 'no_match';
+    api.data.set('a', { tickets: [t] });
+    await page.goto('/tickets');
+    await skipTour(page);
+    const hero = page.locator('.feature-card');
+    const photo = hero.locator('img');
+    await expect(photo).toHaveCSS('object-fit', 'contain');
+    const frame = (await photo.boundingBox())!;
+    expect((await hero.locator('h2').boundingBox())!.y).toBeGreaterThan(frame.y + frame.height);
+    await page.getByRole('button', { name: '站内信' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('未找到可靠海报');
+    await expect(page.getByRole('button', { name: '待处理 0' })).toBeVisible();
+  });
+
+  test('star carousel, albums and lost replies preserve tickets', async ({ page }, info) => {
+    const server = await prepare(page);
+    const hero = page.locator('.feature-card');
+    server.drop = true;
+    await hero.locator('.star-action').tap();
+    await expect(hero).toContainText('星标收藏');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.locator('.ticket-card').nth(1).locator('.star-action').tap();
+    await expect(hero).toContainText('1 / 2');
+    await page.screenshot({ path: info.outputPath('starred.png') });
+    const touch = await page.context().newCDPSession(page);
+    const y = Math.round((await hero.boundingBox())!.y + 70);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 274, y }] });
+    for (const x of [251, 218, 183, 144]) await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.detach();
+    await expect(hero).toContainText('2 / 2');
+    await expect(page.locator('.time-tabs [aria-current]')).toContainText('电影');
+    await page.getByRole('button', { name: '上一张收藏' }).tap();
+    await expect(hero).toContainText('1 / 2');
+    await page.getByRole('button', { name: '下一张收藏' }).tap();
+    await expect(hero).toContainText('2 / 2');
+    const chosenSlide = await hero.getAttribute('data-ticket');
+    await hero.getByRole('link').tap();
+    await page.getByRole('link', { name: '返回票夹' }).tap();
+    await expect(hero).toHaveAttribute('data-ticket', chosenSlide!);
+    await expect(hero).toContainText('2 / 2');
+    await expect(page.locator('.ticket-card')).toHaveCount(14);
+    expect(new Set(await page.locator('.ticket-card').evaluateAll(cards => cards.map(c => c.getAttribute('data-ticket')))).size).toBe(14);
+    await page.getByRole('button', { name: '添加', exact: true }).tap();
+    await page.screenshot({ path: info.outputPath('add-sheet.png') });
+    await page.getByRole('button', { name: '创建收藏夹' }).tap();
+    await page.getByLabel('收藏夹名称').fill('一起看的电影');
+    await page.getByRole('button', { name: '创建', exact: true }).tap();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const selected = await hero.getAttribute('data-ticket');
+    await hero.getByRole('link').tap();
+    await page.getByRole('button', { name: '加入收藏夹' }).tap();
+    await page.getByRole('button', { name: /一起看的电影/ }).tap();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(server.albums[0].ticketIds).toEqual([selected]);
+    await page.getByRole('navigation').getByRole('link', { name: '我的' }).tap();
+    await page.screenshot({ path: info.outputPath('profile.png'), fullPage: true });
+    await page.getByRole('link', { name: /一起看的电影/ }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(1);
+    await page.getByRole('navigation').getByRole('link', { name: '我的' }).tap();
+    await page.getByRole('button', { name: '管理收藏夹' }).tap();
+    await page.getByRole('button', { name: '删除收藏夹一起看的电影' }).tap();
+    await page.getByRole('button', { name: '确认删除收藏夹' }).tap();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(server.albums).toHaveLength(0);
+    expect(server.starred).toHaveLength(2);
+    await page.getByRole('link', { name: '最近添加' }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(14);
+  });
+
+  test('open dialogs cannot follow history or act on a newer catalog or ticket', async ({ page }) => {
+    const server = await prepare(page);
+    const hero = page.locator('.feature-card');
+    await hero.getByRole('link').tap();
+    await page.getByRole('button', { name: '加入收藏夹' }).tap();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await hero.getByRole('link').tap();
+    await page.getByRole('button', { name: '加入收藏夹' }).tap();
+    await page.getByRole('button', { name: '创建收藏夹' }).tap();
+    await page.getByLabel('收藏夹名称').fill('旧选中状态');
+    server.version = 'remote';
+    server.albums = [{ id: 'example', name: '新收藏夹', ticketIds: [] }];
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByRole('dialog')).toContainText('请重新选择');
+    await expect(page.getByRole('button', { name: '创建', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '返回核对' }).tap();
+    await page.getByRole('button', { name: '加入收藏夹' }).tap();
+    await expect(page.getByRole('button', { name: /新收藏夹/ })).toBeVisible();
+    const entry = server.api.data.get(server.api.user)!.tickets.find(t => t.id === 'month-13')!;
+    entry.fields.title = '新片名';
+    entry.version++;
+    server.api.revision++;
+    await expect(page.getByRole('dialog')).toContainText('请重新选择');
+    await page.getByRole('button', { name: '返回核对' }).tap();
+    await page.getByRole('button', { name: '添加', exact: true }).tap();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(server.albums).toEqual([{ id: 'example', name: '新收藏夹', ticketIds: [] }]);
+  });
+
+  for (const abbreviated of [true, false]) test('catalog responses from another account clear the current ticket wall, short reply ' + abbreviated, async ({ page }) => {
+    const server = await prepare(page);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/api\/(auth\/session|sync\/changes)/, async route => {
+      await wait;
+      await route.fallback().catch(() => {});
+    });
+    await page.route('**/api/account/collections*', route => route.fulfill({ json: {
+      userId: 'catalog-bob', version: server.version, ...(abbreviated ? {} : { catalog: { starred: [], albums: [] } }),
+    } }));
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByText('登录状态已结束，请重新登录。')).toBeVisible();
+      await expect(page.locator('.keepsite-shell,.ticket-card')).toHaveCount(0);
+    } finally { release(); }
+  });
+
+  test('a change of membership during deletion cannot erase a ticket', async ({ page }) => {
+    const server = await prepare(page);
+    await page.locator('.feature-card .star-action').tap();
+    await expect(page.locator('.feature-card')).toContainText('星标收藏');
+    await page.getByRole('navigation').getByRole('link', { name: '我的' }).tap();
+    await page.getByRole('link', { name: /星标收藏/ }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(1);
+    await mobileOptions(page);
+    await page.getByRole('button', { name: '选择', exact: true }).tap();
+    await page.locator('.select-ticket').tap();
+    await page.getByRole('button', { name: '删除所选' }).tap();
+    const seen = server.version;
+    let requested: string | null = null;
+    await page.route('**/api/tickets/month-13', async route => {
+      requested = route.request().postDataJSON().expectedCollectionVersion;
+      server.version = 'changed';
+      server.starred = [];
+      await route.fulfill({ status: 412, json: { detail: '收藏已更新' } });
+    });
+    await page.getByRole('button', { name: '确认删除' }).tap();
+    await expect(page.getByRole('button', { name: '确认删除' })).toBeDisabled();
+    expect(requested).toBe(seen);
+    await page.getByRole('button', { name: '取消', exact: true }).tap();
+    await page.getByRole('button', { name: '查看全部电影' }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(14);
+  });
+
+  test('deletion refreshes the collection before a second edit', async ({ page }) => {
+    const server = await prepare(page);
+    const hero = page.locator('.feature-card');
+    await hero.locator('.star-action').tap();
+    await expect(hero).toContainText('星标收藏');
+    await hero.getByRole('link').tap();
+    await page.getByRole('button', { name: '删除电影票' }).tap();
+    await page.route('**/api/tickets/month-13', async route => {
+      expect(route.request().postDataJSON()).not.toHaveProperty('expectedCollectionVersion');
+      server.version = 'after-delete';
+      server.starred = [];
+      await route.fallback();
+    });
+    await page.getByRole('button', { name: '确认删除' }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(13);
+    await hero.locator('.star-action').tap();
+    await expect(hero).toContainText('星标收藏');
+    expect(server.starred).toEqual(['month-12']);
+  });
+
+  test('guest guidance, activity and adding match the current service capabilities', async ({ page }) => {
+    await mockApi(page, { user: 'guest' });
+    await page.goto('/tickets');
+    await expect(page.getByRole('dialog')).not.toContainText('创建收藏夹');
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '下一步' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('点筛选图标');
+    await expect(page.getByRole('dialog')).not.toContainText('点星标');
+    await page.getByRole('button', { name: '完成教学' }).tap();
+    await page.getByRole('button', { name: '站内信' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('游客票夹将于');
+    await expect(page.getByRole('dialog')).not.toContainText('点亮星标');
+    await page.getByRole('button', { name: '关闭对话框' }).tap();
+    await page.getByRole('button', { name: '添加', exact: true }).tap();
+    await expect(page.getByRole('button', { name: '创建收藏夹' })).toHaveCount(0);
+  });
+
+  test('period switch, compact title, activity feed and native capture input', async ({ page }, info) => {
+    await prepare(page);
+    await page.getByRole('button', { name: '2025年' }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(4);
+    await mobileSearch(page);
+    await page.getByRole('searchbox').fill('记忆 13');
+    await expect(page.locator('.ticket-card')).toHaveCount(0);
+    await page.getByRole('button', { name: '取消范围 · 2025年' }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(1);
+    await expect(page.getByRole('searchbox')).toHaveValue('记忆 13');
+    await page.getByRole('button', { name: '退出搜索' }).tap();
+    await page.getByRole('button', { name: '2025年' }).tap();
+    await page.getByRole('button', { name: '电影', exact: true }).tap();
+    await expect(page.locator('.ticket-card')).toHaveCount(14);
+    await page.getByRole('button', { name: '切换到紧凑视图' }).tap();
+    await page.evaluate(() => window.scrollTo(0, 360));
+    await expect(page.locator('.time-current')).toBeInViewport();
+    const touch = await page.context().newCDPSession(page);
+    const swipe = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number) =>
+      touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 245 }] });
+    await swipe('touchStart', 295);
+    await swipe('touchMove', 242);
+    await swipe('touchMove', 210);
+    await expect(page.locator('.time-wheel')).toBeVisible();
+    expect((await page.locator('.time-wheel').boundingBox())!.width).toBeGreaterThan(270);
+    await page.screenshot({ path: info.outputPath('wheel.png') });
+    await swipe('touchEnd', 0);
+    await expect(page.locator('.ticket-card')).toHaveCount(10);
+    await expect(page.locator('.time-wheel')).toHaveCount(0);
+    await touch.detach();
+    await page.getByRole('button', { name: '站内信' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('新版票夹');
+    await page.getByRole('button', { name: /待处理/ }).tap();
+    await page.screenshot({ path: info.outputPath('inbox.png') });
+    await page.getByRole('button', { name: '关闭对话框' }).tap();
+    await page.getByRole('button', { name: '添加', exact: true }).tap();
+    await expect(page.locator('input[capture]')).toHaveAttribute('capture', 'environment');
+    await page.getByLabel('从相册选图').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png });
+    await expect(page.getByRole('img', { name: '原票预览' })).toBeVisible();
+  });
+});
+
 test.describe('touch selection', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-  test('touch scrolling cancels selection gestures and long press only asks for confirmation', async ({ page }) => {
+  test('landscape phones can still see the library in the cover lesson', async ({ page }, info) => {
+    const api = await mockApi(page, { user: 'guest' });
+    api.data.set('guest', { tickets: monthlyTickets() });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto('/tickets');
+    await page.getByRole('button', { name: '下一步' }).tap();
+    const cover = page.getByRole('radio', { name: '原票照片' });
+    await expect(cover).toBeInViewport();
+    await expect(page.locator('.library-options')).toBeVisible();
+    await expect(page.getByRole('button', { name: '跳过教学' })).toBeInViewport();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.locator('.tour-focus')).toBeInViewport();
+    const first = (await page.locator('.ticket-card').first().boundingBox())!;
+    const nav = (await page.locator('.app-header nav').boundingBox())!;
+    expect(nav.y - first.y).toBeGreaterThan(390 * 0.2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(844);
+    await page.screenshot({ path: info.outputPath('wide-guide.png') });
+    await skipTour(page);
+    await openEntry(page);
+    await page.getByLabel('片名', { exact: true }).fill('横屏未保存的片名');
+    await page.getByRole('navigation').getByRole('link', { name: '返回票夹' }).tap();
+    await page.getByRole('button', { name: '继续编辑' }).tap();
+    await expect(page.getByLabel(/^片名/)).toHaveValue('横屏未保存的片名');
+    await expectEditorActions(page);
+  });
+  test('touch scrolling cancels gestures and long press selects a range before deletion confirmation', async ({ page }) => {
     const api = await mockApi(page, { user: 'a' });
     api.data.set('a', { tickets: monthlyTickets() });
     await page.goto('/tickets');
     await page.getByRole('button', { name: '跳过教学' }).tap();
+    await chooseLayout(page, '紧凑视图');
+    await mobileOptions(page);
     await page.getByRole('button', { name: '选择', exact: true }).tap();
     const choices = page.locator('.select-ticket');
     await choices.first().tap();
@@ -525,21 +852,41 @@ test.describe('touch selection', () => {
     await point('touchMove', 240, 380);
     await point('touchMove', 235, 300);
     await point('touchEnd', 0, 0);
+    // A tap during kinetic scrolling is consumed by the browser to stop the scroll.
+    await expect.poll(() => page.evaluate(async () => {
+      const y = scrollY;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return scrollY === y;
+    })).toBe(true);
     await expect(page.locator('[data-selected="true"]')).toHaveCount(1);
     await page.getByRole('button', { name: '取消', exact: true }).tap();
+    await expect(choices).toHaveCount(0);
     await page.evaluate(() => window.scrollTo(0, 0));
     const card = (await page.locator('.ticket-card').first().boundingBox())!;
     await point('touchStart', card.x + 28, card.y + 38);
-    await expect(page.getByRole('dialog')).toContainText('删除这张电影票');
+    await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await point('touchEnd', 0, 0);
+    await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: '删除所选' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('删除这张电影票');
     await page.getByRole('dialog').getByText('取消', { exact: true }).tap();
+    const last = (await choices.nth(4).boundingBox())!;
+    await point('touchStart', last.x + 20, last.y + 45);
+    await expect(page.locator('[data-selected="true"]')).toHaveCount(5);
+    await point('touchEnd', 0, 0);
+    await page.getByRole('button', { name: '删除所选' }).tap();
+    await expect(page.getByRole('dialog')).toContainText('删除选中的 5 张电影票');
+    await page.getByRole('dialog').getByText('取消', { exact: true }).tap();
+    await page.getByRole('button', { name: '取消', exact: true }).tap();
+    await expect(choices).toHaveCount(0);
     await expect(page).toHaveURL(/\/tickets$/);
-    expect(api.requests.some(request => request.method === 'DELETE')).toBe(false);
+    expect(api.requests.some(request => request.method === 'DELETE' || request.path.endsWith('/batch-delete'))).toBe(false);
     await touch.detach();
   });
 });
 
-test('introduction and login stay separate and only the public introduction loads cinema artwork', async ({ page }) => {
+test('login and introduction share a slogan while login only loads its selected cinema scene', async ({ page }) => {
   const api = await mockApi(page);
   const art: string[] = [];
   page.on('request', request => {
@@ -548,10 +895,26 @@ test('introduction and login stay separate and only the public introduction load
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
   await expect(page.locator('.introduction')).toHaveCount(0);
-  expect(art).toHaveLength(0);
+  const slogan = page.locator('.auth-story .cinema-slogan');
+  await expect(slogan).toHaveText('Keep the sight, Keep the site.');
+  await expect.poll(() => art.map(url => new URL(url).pathname)).toEqual(['/cinema/dusk.webp']);
+  await page.getByLabel('邮箱地址', { exact: true }).fill('cinema@example.test');
+  await page.getByRole('button', { name: '切换到日场' }).click();
+  await expect(page.locator('.auth-page')).toHaveAttribute('data-scene', 'day');
+  await expect.poll(() => art.map(url => new URL(url).pathname)).toEqual(['/cinema/dusk.webp', '/cinema/day.webp']);
+  await expect(page.getByLabel('邮箱地址', { exact: true })).toHaveValue('cinema@example.test');
+  const heading = await slogan.textContent();
+  art.length = 0;
   await page.getByRole('link', { name: '产品介绍', exact: true }).click();
   await expect(page).toHaveURL(/\/about$/);
-  await expect(page.getByRole('heading', { name: /散场以后/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Keep the sight, Keep the site.', exact: true })).toBeVisible();
+  await expect(page.locator('#intro-title')).toHaveText(heading!);
+  await expect(page.locator('.intro-nav a[href="#features"], .intro-hero a[href*="download"], .intro-script')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '下载应用' })).toHaveAttribute('href', '/download/android?from=about');
+  await expect(page.locator('.intro-footer').getByRole('link', { name: 'GitHub 项目' }))
+    .toHaveAttribute('href', 'https://github.com/ZhezhengJiuhan/keepsite_network-coding');
+  await expect(page.locator('.intro-footer a[href^="mailto:"]')).toHaveAttribute('href', 'mailto:zhezhengjiuhan@gmail.com');
+  await expect(page.getByRole('link', { name: '登录 / 注册' })).toHaveAttribute('href', '/login');
   await expect(page.locator('form, .keepsite-shell')).toHaveCount(0);
   await page.getByRole('button', { name: '写下感受' }).click();
   await expect(page.getByText('记下当时不想忘的事。')).toBeVisible();
@@ -575,6 +938,60 @@ test('introduction and login stay separate and only the public introduction load
   await expect(page.locator('.keepsite-shell')).toHaveCount(0);
 });
 
+for (const width of [320, 390, 768, 1440]) {
+  test('public artwork fits and preloads the appropriate evening scene at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockApi(page);
+    const assets: string[] = [];
+    page.on('request', req => { if (req.resourceType() === 'image') assets.push(new URL(req.url()).pathname); });
+    await page.goto('/about');
+    const suffix = width <= 720 ? '-mobile.webp' : '.webp';
+    const scene = page.locator('.intro-art');
+    await expect(scene.locator('img')).toHaveCount(2);
+    await scene.locator('img').evaluateAll(images => Promise.all(images.map(img => (img as HTMLImageElement).decode())));
+    for (const part of ['day', 'dusk']) expect(assets.filter(src => src.startsWith('/cinema/' + part))).toEqual(['/cinema/' + part + suffix]);
+    await expect(page.locator('.intro-brand img[src="/brand/ticket-k.svg"]')).toHaveCount(2);
+    await expect(page.getByRole('link', { name: '下载应用' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '登录', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '切换到傍晚插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'true');
+    await page.getByRole('button', { name: '切换到白天插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'false');
+    expect(assets.filter(src => src.includes('/cinema/dusk'))).toHaveLength(1);
+    for (const label of ['收藏票根', '写下感受', '按月回看']) {
+      await page.getByRole('button', { name: label }).click();
+      const images = page.locator('.intro-demo img');
+      await images.first().scrollIntoViewIfNeeded();
+      await images.evaluateAll(nodes => Promise.all(nodes.map(img => (img as HTMLImageElement).decode())));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    expect(assets.some(src => src.startsWith('/guide/'))).toBe(false);
+    await page.screenshot({ path: info.outputPath('public-' + width + '.png'), fullPage: true, animations: 'disabled' });
+  });
+}
+
+test('delayed or unavailable dusk keeps the visible scene and allows retry', async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/cinema/dusk.webp', async route => {
+    await gate;
+    await route.abort();
+  }, { times: 1 });
+  try {
+    await page.goto('/about', { waitUntil: 'domcontentloaded' });
+    const scene = page.locator('.intro-art');
+    await expect(scene.locator('.intro-dusk')).toHaveCount(1);
+    await page.getByRole('button', { name: '切换到傍晚插画' }).click();
+    await expect(scene).toHaveAttribute('data-evening', 'false');
+    await expect(page.locator('.intro-light')).toHaveAttribute('aria-busy', 'true');
+    release();
+    await expect(page.locator('.intro-light')).toHaveText('重试晚场');
+    await page.locator('.intro-light').click();
+    await expect(scene).toHaveAttribute('data-evening', 'true');
+  } finally { release(); }
+});
+
 test('ticket k stays readable on public pages and follows the library theme on its home link', async ({ page }) => {
   await mockApi(page);
   await page.addInitScript(() => localStorage.setItem('keepsite.appearance', 'dusk'));
@@ -593,7 +1010,7 @@ test('ticket k stays readable on public pages and follows the library theme on i
   });
   await expect(page.locator('.intro-nav .brand')).toHaveCSS('background-image', /\/brand\/keepsite\.svg/);
   await page.getByRole('link', { name: '登录', exact: true }).click();
-  await expect(page.locator('.auth-story .brand')).toHaveCSS('background-image', /\/brand\/keepsite\.svg/);
+  await expect(page.locator('.auth-story .brand')).toHaveCSS('background-image', /\/brand\/keepsite-light\.svg/);
   await login(page);
   const home = page.getByRole('link', { name: 'keepsite', exact: true });
   await expect(home).toHaveAttribute('href', '/tickets');
@@ -803,12 +1220,13 @@ test('cinema theme persists, keyboard search and filtered shuffle restore the ri
   await page.locator('.filter-menu summary').click();
   await page.getByRole('button', { name: /有备注/ }).click();
   await expect(page.locator('.ticket-card')).toHaveCount(1);
+  await page.locator('.filter-menu summary').click();
   const shuffle = page.getByRole('button', { name: '随机回看' });
   await shuffle.click();
   await expect(page.getByRole('heading', { name: '观影记忆 5' })).toBeVisible();
   await page.getByRole('link', { name: '返回票夹' }).click();
-  await expect(shuffle).toBeFocused();
-  await expect(shuffle).toBeInViewport();
+  await expect(page.locator('.filter-menu summary')).toBeFocused();
+  await expect(page.locator('.filter-menu summary')).toBeInViewport();
   await expect(page.getByRole('searchbox')).toHaveValue('影院 1');
   await expect(page.locator('.ticket-card')).toHaveCount(1);
   await page.getByRole('button', { name: '切换到夜场' }).click();
@@ -1101,6 +1519,7 @@ test.describe('monthly review', () => {
     await expect(page.getByRole('heading', { name: '2026年1月', exact: true })).toBeVisible();
     await page.locator('.ticket-card').first().getByRole('link').focus(); await page.keyboard.press('Enter');
     await page.getByRole('link', { name: '返回2026年1月' }).focus(); await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: '搜索电影票' }).focus(); await page.keyboard.press('Enter');
     await expect(page.getByRole('searchbox')).toBeVisible();
   });
 
@@ -1412,6 +1831,177 @@ test('returning to a browser tab rechecks a session ended elsewhere', async ({ p
 });
 
 
+async function checkCompactSelection(page: Page) {
+  const api = await mockApi(page, { user: 'a' });
+  api.data.set('a', { tickets: monthlyTickets() });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tickets');
+  await page.getByRole('button', { name: '跳过教学' }).click();
+  const grid = page.locator('.ticket-grid');
+  await chooseLayout(page, '紧凑视图');
+  await expect(grid).toHaveAttribute('data-compact', 'true');
+  await expect(grid.locator('img').nth(5)).toBeVisible();
+  const state = await grid.evaluateHandle(async root => {
+    const images = Array.from(root.querySelectorAll('img')).slice(0, 6);
+    await Promise.all(images.map(img => img.decode()));
+    const result = { images, actions: [...root.querySelectorAll('.quick-delete')],
+      tops: images.map(img => img.getBoundingClientRect().top), reloads: 0, firstRowReloads: 0 };
+    images.forEach((img, index) => img.addEventListener('load', () => {
+      result.reloads++;
+      if (index < 3) result.firstRowReloads++;
+    }));
+    return result;
+  });
+  await mobileOptions(page);
+  await page.getByRole('button', { name: '选择', exact: true }).click();
+  await grid.locator('.select-ticket').first().click();
+  await expect(page.getByRole('group', { name: '批量操作' })).toContainText('已选 1 张');
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+  const switched = await state.evaluate(({ images, actions, tops, reloads }) => ({
+    reloads, moved: images.map((img, i) => Math.abs(img.getBoundingClientRect().top - tops[i])),
+    attached: images.every(img => img.isConnected), reused: actions.some(b => b.isConnected),
+  }));
+  expect(switched).toMatchObject({ reloads: 0, attached: true, reused: false });
+  expect(Math.max(...switched.moved)).toBeLessThan(1);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(grid.locator('[data-selected=true]')).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(grid).toHaveAttribute('data-compact', 'true');
+  expect(await state.evaluate(({ images, firstRowReloads }) => ({
+    firstRowReloads, retained: images.slice(0, 3).every(img => img.isConnected && img.complete),
+  }))).toEqual({ firstRowReloads: 0, retained: true });
+  await state.dispose();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await chooseLayout(page, '列表视图');
+  await page.reload();
+  await expect(grid).toHaveAttribute('data-list', 'true');
+  api.user = 'b';
+  await page.reload();
+  await expect(grid.locator('.feature-card')).toHaveCount(1);
+  await expect(grid).not.toHaveAttribute('data-list', 'true');
+  await expect(grid.locator('[data-selected=true]')).toHaveCount(0);
+}
+
+test('mobile compact selection survives the desktop breakpoint and layouts belong to one account', async ({ page }) => {
+  await checkCompactSelection(page);
+});
+test.describe('touchscreen rotation', () => {
+  test.use({ hasTouch: true });
+  test('mobile compact selection keeps the first row loaded through phone rotation', async ({ page }) => {
+    await checkCompactSelection(page);
+  });
+});
+
+for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) {
+  test(`mobile reading area with onboarding and a mixed library at ${width}px`, async ({ page }, info) => {
+    const api = await mockApi(page, { user: 'guest' });
+    const titles = ['海边来信', '雨夜列车', '一张旧票', '春日放映', '散场之后', '光影之间'];
+    const assets = await Promise.all(titles.map(async (_, i) => {
+      const bytes = await readFile(join('public', 'guide', (i + 1) + '.png'));
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      api.mediaBytes.set(sha256, bytes);
+      return { assetId: sha256, sha256, url: '/api/media/' + sha256, mimeType: 'image/png', size: bytes.length,
+        width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), cloudStatus: 'saved' };
+    }));
+    const tickets = Array.from({ length: 50 }, (_, i) => {
+      const ticket = sampleItem('wall-' + i);
+      ticket.media.original = assets[i % assets.length];
+      ticket.fields.showtime = '2026-' + String((i % 10) + 1).padStart(2, '0') + '-22T19:30';
+      ticket.fields.title = i === 6 ? '超长中英文片名 The Last Show '.repeat(4) : titles[i % titles.length];
+      ticket.fields.cinema = i % 2 ? '影剧院'.repeat(14) : '海岸影城';
+      ticket.createdAt = 1000 - i;
+      if (i === 2) ticket.processing.status = 'no_match';
+      if (i === 7) ticket.note = '雨天';
+      return ticket;
+    });
+    api.data.set('guest', { tickets });
+    await page.setViewportSize({ width, height });
+    await page.goto('/tickets');
+    const guide = page.getByRole('region', { name: '新手教学' });
+    const grid = page.locator('.ticket-grid');
+    const area = async () => page.evaluate(() => {
+      const top = Math.max(0, document.querySelector('.ticket-grid')!.getBoundingClientRect().top);
+      const bottom = document.querySelector('.app-header nav')!.getBoundingClientRect().top;
+      return { top, bottom, fraction: (bottom - top) / innerHeight, width: document.documentElement.scrollWidth };
+    });
+    const readings = [];
+    await expect(grid.locator('img').first()).toBeVisible();
+    for (let step = 1; step <= 4; step++) {
+      await expect(guide).toContainText(step + ' / 4');
+      const measurement = await area();
+      readings.push(measurement);
+      expect(measurement.width).toBe(width);
+      expect(measurement.fraction).toBeGreaterThan(width <= 320 ? 0.36 : 0.55);
+      await expect(guide.getByText('跳过教学')).toBeInViewport();
+      await page.screenshot({ path: info.outputPath('lesson-' + step + '.png') });
+      await expect(page.locator('.tour-focus')).toBeInViewport();
+      await expect(guide).toBeInViewport();
+      expect(measurement.top).toBeCloseTo(readings[0].top, 0);
+      await guide.getByText(step < 4 ? '下一步' : '完成教学').click();
+    }
+    await expect(guide).toHaveCount(0);
+    const everyday = await area();
+    readings.push(everyday);
+    expect(everyday.top).toBeCloseTo(readings[0].top, 0);
+    await expect(grid.locator('.feature-card')).toHaveCount(1);
+    await expect(grid.locator('img').nth(5)).toBeVisible();
+    await page.mouse.move(1, 1);
+    await page.screenshot({ path: info.outputPath('wall.png') });
+    await page.mouse.wheel(0, height);
+    await expect(page.locator('.mobile-library')).toHaveAttribute('data-folded', 'true');
+    await expect(page.locator('.time-current')).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('folded.png') });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('.mobile-library')).toHaveAttribute('data-folded', 'false');
+    await page.getByRole('button', { name: '切换到紧凑视图' }).click();
+    await expect(grid).toHaveAttribute('data-compact', 'true');
+    await expect(grid.locator('.feature-card')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('compact.png') });
+    await mobileOptions(page);
+    await page.getByRole('dialog').evaluate(node => Promise.all(node.getAnimations().map(anim => anim.finished)));
+    await page.screenshot({ path: info.outputPath('options.png') });
+    await page.getByRole('button', { name: '切换到夜场' }).click();
+    await page.getByRole('button', { name: '票夹背景', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: '票夹背景' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await closeOptions(page);
+    await mobileOptions(page);
+    await page.getByRole('button', { name: '随机回看' }).click();
+    await page.getByRole('link', { name: '返回票夹' }).click();
+    await expect(page.getByRole('button', { name: '票夹选项' })).toBeFocused();
+    await mobileSearch(page);
+    await expect(page.getByRole('searchbox')).toBeFocused();
+    await page.getByRole('searchbox').fill('雨夜');
+    await mobileOptions(page);
+    await page.getByRole('button', { name: /有备注/ }).click();
+    await closeOptions(page);
+    await expect(grid.locator('.ticket-card')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('night-search.png') });
+    await page.getByRole('button', { name: '取消筛选 · 有备注' }).click();
+    await page.getByRole('button', { name: '退出搜索' }).click();
+    await expect(grid.locator('.ticket-card')).toHaveCount(tickets.length);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(grid.locator('.ticket-card').last()).toBeInViewport({ ratio: 0.99 });
+    const last = (await grid.locator('.ticket-card').last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(everyday.bottom + 1);
+    const entriesBeforeReselect = await page.evaluate(() => history.length);
+    await page.getByRole('navigation').getByRole('link', { name: '票夹', exact: true }).click();
+    await expect(page.locator('.library-row')).toBeInViewport();
+    expect(await page.evaluate(() => history.length)).toBe(entriesBeforeReselect);
+    await mobileOptions(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '票夹选项' })).toBeFocused();
+    await mobileSearch(page);
+    await page.getByRole('searchbox').fill('雨夜');
+    await page.getByRole('navigation').getByRole('link', { name: '我的' }).click();
+    await page.getByRole('link', { name: '新手教学' }).click();
+    await expect(guide).toBeInViewport();
+    await expect(guide).toContainText('1 / 4');
+    await expect(grid.locator('.ticket-card')).toHaveCount(tickets.length);
+    await info.attach('reading-area', { body: JSON.stringify(readings), contentType: 'application/json' });
+  });
+}
+
 test('mobile collection preserves image proportions, searches and keeps its bottom navigation reachable', async ({ page }, info) => {
   const api = await mockApi(page, { user: 'a' });
   const images = [imageFixture(29, 180, 270), imageFixture(50, 270, 180)];
@@ -1419,11 +2009,17 @@ test('mobile collection preserves image proportions, searches and keeps its bott
   for (const image of images) await page.route(`**/api/media/${image.asset.sha256}`, route => route.fulfill({ contentType: 'image/png', body: image.bytes }));
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/tickets');
   await expect(page.locator('.ticket-card img')).toHaveCount(2);
+  await skipTour(page);
+  await chooseLayout(page, '大图视图');
+  await mobileOptions(page);
+  await page.getByRole('combobox', { name: '电影票排序' }).selectOption('showtime');
+  await closeOptions(page);
   const sizes = await page.locator('.ticket-card .ticket-image').evaluateAll(nodes => nodes.map(node => ({ width: node.clientWidth, height: node.clientHeight })));
   expect(sizes[0].height / sizes[0].width).toBeCloseTo(1.5, 1);
   expect(sizes[1].height / sizes[1].width).toBeCloseTo(2 / 3, 1);
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCSS('position', 'fixed');
   await page.screenshot({ path: info.outputPath('mobile-collection.png'), fullPage: true });
+  await mobileSearch(page);
   for (const query of ['雨夜', '雨车', 'yuyelieche', 'yylc', 'wd-IMAX', '列车 万达']) {
     await page.getByRole('searchbox').fill(query);
     await expect(page.locator('.ticket-card')).toHaveCount(1);
@@ -1433,19 +2029,23 @@ test('mobile collection preserves image proportions, searches and keeps its bott
   await expect(page.getByRole('heading', { name: '没有找到匹配的电影票' })).toBeVisible();
   await page.getByRole('button', { name: '清除搜索' }).click();
   await expect(page.locator('.ticket-card')).toHaveCount(2);
-  await page.getByRole('navigation').getByRole('link', { name: '录入电影票' }).click();
+  await openEntry(page);
   await expect(page.getByLabel('片名')).toBeVisible();
-  await page.getByRole('navigation').getByRole('link', { name: '票夹', exact: true }).click();
+  await page.getByRole('navigation').getByRole('link', { name: '返回票夹', exact: true }).click();
   await expect(page.locator('.ticket-card')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 450 });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const lastBottom = await page.locator('.ticket-card').evaluateAll(nodes => Math.max(...nodes.map(node => node.getBoundingClientRect().bottom)));
   const navTop = (await page.getByRole('navigation').boundingBox())!.y;
   expect(lastBottom).toBeLessThanOrEqual(navTop);
-  await page.getByRole('navigation').getByRole('link', { name: '录入电影票' }).click();
+  await openEntry(page);
   await page.getByRole('button', { name: '保存电影票', exact: true }).scrollIntoViewIfNeeded();
   const saveBox = (await page.getByRole('button', { name: '保存电影票', exact: true }).boundingBox())!;
-  expect(saveBox.y + saveBox.height).toBeLessThanOrEqual((await page.getByRole('navigation').boundingBox())!.y);
+  const editorNav = page.getByRole('navigation');
+  await expect(editorNav).toHaveCSS('position', 'static');
+  const backBox = (await editorNav.boundingBox())!;
+  expect(backBox.y + backBox.height).toBeLessThanOrEqual(saveBox.y);
+  expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(450);
 });
 
 test('six mixed-aspect covers form a masonry library and preserve sort and resize behavior', async ({ page }) => {
@@ -1458,6 +2058,11 @@ test('six mixed-aspect covers form a masonry library and preserve sort and resiz
   await expect(page.locator('.ticket-card')).toHaveCount(6);
   await page.getByRole('button', { name: '跳过教学' }).click();
   await expect(page.locator('.ticket-card img')).toHaveCount(6);
+  await chooseLayout(page, '大图视图');
+  await mobileOptions(page);
+  await page.getByRole('combobox', { name: '电影票排序' }).selectOption('showtime');
+  await closeOptions(page);
+  await mobileSearch(page);
   const contrasts = await page.evaluate(() => {
     const luminance = (color: string) => {
       const parts = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(value => value / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
@@ -1473,7 +2078,9 @@ test('six mixed-aspect covers form a masonry library and preserve sort and resiz
     return boxes[4].top < boxes[3].bottom && boxes[4].top >= boxes[2].bottom;
   })).toBe(true);
   await expect(page.locator('.ticket-card h2')).toHaveText(['电影 1', '电影 2', '电影 3', '电影 4', '电影 5', '电影 6']);
+  await mobileOptions(page);
   await page.getByRole('combobox', { name: '电影票排序' }).selectOption('oldest');
+  await closeOptions(page);
   await expect(page.locator('.ticket-card h2').first()).toHaveText('电影 6');
   await page.getByRole('searchbox').fill('电影 4'); await expect(page.locator('.ticket-card')).toHaveCount(1);
   await page.getByRole('searchbox').fill(''); await expect(page.locator('.ticket-card')).toHaveCount(6);
@@ -1511,11 +2118,13 @@ test('authorized reference covers render in the real mobile collection', async (
 for (const width of [360, 390, 768, 1280, 1440]) {
   test(`ticket library and native editor fit ${width}px`, async ({ page }, info) => {
     await mockApi(page, { user: 'a' }); await page.setViewportSize({ width, height: 900 }); await page.goto('/tickets');
+    if (width < 761) await skipTour(page);
     await expect(page.getByRole('heading', { name: '电影', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
     if (width >= 768) await expect(page.getByRole('navigation', { name: '主导航' })).not.toHaveCSS('position', 'fixed');
     await page.screenshot({ path: info.outputPath(`tickets-${width}.png`), fullPage: true });
-    await page.getByRole('link', { name: '录入电影票', exact: true }).click();
+    if (width < 761) await openEntry(page);
+    else await page.getByRole('link', { name: '录入电影票', exact: true }).click();
     await expect(page.getByLabel('片名')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
     await expect(page.locator('.keyboard-dock,.phone-device')).toHaveCount(0);
@@ -2194,7 +2803,9 @@ for (const mode of ['new', 'edit']) {
     await page.setViewportSize({ width: 412, height: 628 });
     await page.goto(mode === 'new' ? '/tickets/new' : '/tickets/item-1/edit');
     await expectEditorActions(page);
-    const originalNav = await page.getByRole('navigation', { name: '主导航' }).boundingBox();
+    const nav = page.getByRole('navigation', { name: '主导航' });
+    await expect(nav).toHaveCSS('position', 'static');
+    const originalNav = await nav.boundingBox();
     const cases = [
       { name: 'nonzero-offset', event: 'resize', values: { height: 272, width: 412, offsetTop: 177.90, offsetLeft: 0, scale: 1 } },
       { name: 'pan', event: 'scroll', values: { offsetTop: 113.14 } },
@@ -2207,7 +2818,7 @@ for (const mode of ['new', 'edit']) {
       await expectEditorActions(page);
       await expect.poll(async () => {
         const bar = await editorGeometry(page);
-        return Math.abs(bar.bottom - Math.min(bar.viewport.bottom, originalNav!.y)) < 1;
+        return Math.abs(bar.bottom - bar.viewport.bottom) < 1;
       }).toBe(true);
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await expect.poll(async () => {
@@ -2217,7 +2828,8 @@ for (const mode of ['new', 'edit']) {
       await page.screenshot({ path: info.outputPath(`synthetic-${mode}-${item.name}.png`) });
       await info.attach(item.name, { body: JSON.stringify(await editorGeometry(page)), contentType: 'application/json' });
     }
-    expect(await page.getByRole('navigation', { name: '主导航' }).boundingBox()).toEqual(originalNav);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    expect(await nav.boundingBox()).toEqual(originalNav);
     expect(await page.evaluate(() => (window as any).__editorViewportFixture.count())).toBe(2);
     await page.evaluate(() => {
       (window as any).__editorViewportFixture.set({ height: 272, offsetTop: 177.90 }, 'resize');
@@ -2226,7 +2838,8 @@ for (const mode of ['new', 'edit']) {
     await expect(page.locator('.ticket-editor-actions')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__editorViewportFixture.count())).toBe(0);
     await page.evaluate(() => (window as any).__editorViewportFixture.set({ height: 628, offsetTop: 0 }, 'scroll'));
-    await page.getByRole('link', { name: '录入电影票', exact: true }).click();
+    if (mode === 'new') await skipTour(page);
+    await openEntry(page);
     await expectEditorActions(page);
     expect(await page.evaluate(() => (window as any).__editorViewportFixture.count())).toBe(2);
     expect(errors).toEqual([]);
@@ -2403,6 +3016,7 @@ test('guest opens a sample wallet, sees expiry and verifies an email to keep it'
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '以游客身份体验' }).click();
+  await skipTour(page);
   await page.getByRole('link', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '退出登录' }).click();
   await page.getByRole('button', { name: '确认退出游客票夹' }).click();
@@ -2538,24 +3152,30 @@ test('list and poster views share the search, ordering and return path', async (
   api.data.set('a', { tickets: monthlyTickets() });
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/tickets');
+  await skipTour(page);
+  await mobileSearch(page);
   const search = page.getByRole('searchbox');
   const searchTop = (await search.boundingBox())!.y;
   await search.fill('影院 1');
   expect((await search.boundingBox())!.y).toBeCloseTo(searchTop, 0);
+  await mobileOptions(page);
   await page.getByRole('combobox', { name: '电影票排序' }).selectOption('oldest');
   const list = page.getByRole('button', { name: '列表视图' });
   await list.focus();
   await page.keyboard.press('Enter');
   await expect(list).toHaveAttribute('aria-pressed', 'true');
+  await closeOptions(page);
   const cards = page.locator('.ticket-card');
   await expect(cards).toHaveCount(7);
   await expect(cards.first().locator('h2')).toHaveText('观影记忆 1');
   await expect(cards.first().locator('.ticket-seat')).toHaveText('3 号厅 · 5 排 6 座');
   await cards.first().getByRole('link').click();
   await page.getByRole('link', { name: '返回票夹' }).click();
-  await expect(list).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('searchbox')).toHaveValue('影院 1');
+  await mobileOptions(page);
+  await expect(list).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('combobox', { name: '电影票排序' })).toHaveValue('oldest');
+  await closeOptions(page);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 820 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -2567,16 +3187,15 @@ test('list and poster views share the search, ordering and return path', async (
   await expect(cards.locator('.ticket-seat')).toHaveCount(0);
 });
 
-for (const view of ['海报视图', '列表视图']) {
+for (const view of ['大图视图', '列表视图', '紧凑视图']) {
   test(view + ' return restores the focused card and batches new arrivals while reading', async ({ page }) => {
     const api = await mockApi(page, { user: 'a' });
     const tickets = Array.from({ length: 48 }, (_, n) => ({ ...sampleItem('anchor-' + n), createdAt: 1000 + n }));
     api.data.set('a', { tickets });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/tickets');
-    const switcher = page.getByRole('button', { name: view });
-    await switcher.click();
-    await expect(switcher).toHaveAttribute('aria-pressed', 'true');
+    await skipTour(page);
+    await chooseLayout(page, view);
     const card = page.locator('[data-ticket="anchor-18"]');
     await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await expect(card.locator('img')).toBeVisible();
@@ -2592,6 +3211,7 @@ for (const view of ['海报视图', '列表视图']) {
     await expect.poll(async () => (await card.boundingBox())!.y).toBeCloseTo(top, 0);
     await page.getByRole('button', { name: '新增 2 张 · 查看' }).click();
     await expect(page.locator('[data-ticket="incoming-b"]')).toBeInViewport();
+    await mobileOptions(page);
     await page.getByRole('button', { name: '刷新票夹' }).click();
     await expect(page.getByText('已是最新', { exact: true })).toBeVisible();
   });
@@ -2604,15 +3224,22 @@ test('recent clears filters, showtime places undated tickets last and search exp
   api.data.set('a', { tickets });
   await page.setViewportSize({ width: 360, height: 760 });
   await page.goto('/tickets');
+  await skipTour(page);
+  await mobileOptions(page);
   await page.getByRole('combobox').selectOption('showtime');
+  await closeOptions(page);
   await expect(page.locator('.ticket-card').first()).toHaveAttribute('data-ticket', 'month-6');
   await expect(page.locator('.ticket-card').last()).toHaveAttribute('data-ticket', 'month-13');
+  await mobileSearch(page);
   await page.getByRole('searchbox').fill('影院 1');
   await expect(page.locator('.collection-count')).toHaveText('找到 7 张 · 共 14 张');
   await expect(page.locator('.ticket-cinema').first()).toBeVisible();
   await page.getByRole('link', { name: '我的', exact: true }).click();
   await page.getByRole('link', { name: '最近添加', exact: true }).click();
+  await mobileOptions(page);
   await expect(page.getByRole('combobox')).toHaveValue('recent');
+  await closeOptions(page);
+  await mobileSearch(page);
   await expect(page.getByRole('searchbox')).toHaveValue('');
   await expect(page.locator('.ticket-card').first()).toHaveAttribute('data-ticket', 'month-13');
 });
@@ -2672,6 +3299,7 @@ test('earliest-first reveal finds the new ticket and ordinary cache reads do not
   api.data.set('a', { tickets });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/tickets?sort=oldest');
+  await skipTour(page);
   await page.locator('[data-ticket="oldest-16"]').evaluate(el => el.scrollIntoView({ block: 'center' }));
   await expect(page.locator('.ticket-grid [role=status]')).toHaveCount(0);
   tickets.push({ ...sampleItem('latest'), createdAt: 5000 });

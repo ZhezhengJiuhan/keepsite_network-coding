@@ -7,6 +7,7 @@ import androidx.core.content.FileProvider
 import io.github.youxiangyu.keepsite.BuildConfig
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,7 +29,9 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
     private val worker = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(); private val pending = AtomicInteger()
     private val listeners = CopyOnWriteArrayList<(UpdateUiState) -> Unit>()
-    private val sourceDelegate = lazy { GithubUpdateSource() }
+    private val sourceDelegate = lazy {
+        ParallelUpdateSource(installed = { packages.installed() }, enabled = { foreground && !closed.get() })
+    }
     private val source get() = sourceDelegate.value
     private val journal by lazy { FileUpdateJournal(File(this.context.noBackupFilesDir, "updates/state.json")) }
     private val handoffs by lazy { UpdateHandoffs(FileHandoffStore(File(this.context.noBackupFilesDir, "updates/handoffs.json"))) }
@@ -70,9 +73,12 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
     fun setForeground(value: Boolean) {
         foreground = value; main.removeCallbacks(poll)
         if (value) {
-            if (state.error.isBlank()) submit { reconcile(); status = downloadAutomatically(checkCore()) }
+            checkOnForeground()
             main.postDelayed(poll, 1500)
-        }
+        } else if (sourceDelegate.isInitialized()) source.cancel()
+    }
+    private fun checkOnForeground() {
+        if (foreground && state.error.isBlank()) submit { reconcile(); status = downloadAutomatically(checkCore()) }
     }
     fun check() = submit {
         endContinuation()
@@ -86,15 +92,21 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
     fun cancel() = submit { endContinuation(); status = core.cancel() }
 
     /** Network/validation retries always re-read the release, including same-tag asset replacement. */
-    fun retryFresh(metered: Boolean = false, expectedIdentity: String? = state.candidateIdentity) = submit {
-        endContinuation()
-        val cancelled = core.cancel()
-        if (cancelled == UpdateStatus.AwaitingOwnership) { status = cancelled; return@submit }
-        status = checkCore(manual = true)
-        val available = status as? UpdateStatus.Available ?: return@submit
-        if (closed.get()) return@submit
-        val identity = available.snapshot.checked().first.identity
-        status = core.download(available.snapshot, metered = allowMeteredForCandidate(metered, expectedIdentity, identity), manual = true)
+    fun retryFresh(metered: Boolean = false, expectedIdentity: String? = state.candidateIdentity) {
+        val shown = state.status
+        val paused = (shown as? UpdateStatus.Transferring)?.task?.takeIf { it.phase == DownloadPhase.PAUSED }
+        if (metered && paused == null) return
+        val taskId = if (metered) paused?.id else (shown as? UpdateStatus.Failed)?.taskId
+        submit {
+            endContinuation()
+            status = core.recheckForRetry(System.currentTimeMillis(), expectedIdentity, taskId, metered)
+            checked = journal.read().lastSuccess > 0
+            val available = status as? UpdateStatus.Available ?: return@submit
+            if (closed.get() || !foreground) return@submit
+            val identity = available.snapshot.checked().first.identity
+            val permitted = allowMeteredForCandidate(metered, expectedIdentity, identity)
+            status = core.download(available.snapshot, metered = permitted, manual = true)
+        }
     }
 
     fun requestInstall(manual: Boolean, sourceAllowed: Boolean, expected: String?) = submit {
@@ -158,7 +170,7 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
 
     private fun endContinuation() { handoffs.endPermissionContinuation(); command = null }
     private fun downloadAutomatically(value: UpdateStatus): UpdateStatus {
-        if (closed.get() || value !is UpdateStatus.Available) return value
+        if (closed.get() || !foreground || value !is UpdateStatus.Available) return value
         val active = handoffs.state().active
         if (active != null && active.update.snapshot.checked().first.identity != value.snapshot.checked().first.identity) endContinuation()
         return core.download(value.snapshot, metered = false, manual = false)
@@ -198,9 +210,18 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
         if (force) pending.incrementAndGet() else if (!pending.compareAndSet(0, 1)) return
         publishBusy()
         worker.execute {
+            var cancelledCheck = false
             try { if (!closed.get()) { if (clearFailure) { failure = ""; installationFailure = false }; action() } }
+            catch (_: CancellationException) { cancelledCheck = true }
             catch (_: Exception) { if (commandToken == null) command = null else clearCommand(commandToken); failure = "更新失败，请重试。" }
-            finally { pending.decrementAndGet(); if (!closed.get()) publish() }
+            finally {
+                pending.decrementAndGet()
+                if (!closed.get()) {
+                    publish()
+                    // onStart may have raced the cancelled query while this worker was still busy.
+                    if (cancelledCheck) main.post { checkOnForeground() }
+                }
+            }
         }
     }
     private fun publishBusy() = main.post {
@@ -234,6 +255,7 @@ class AndroidUpdateRuntime(context: Context) : Closeable {
     @Synchronized override fun close() {
         if (!closed.compareAndSet(false, true)) return
         foreground = false; main.removeCallbacks(poll); listeners.clear()
+        if (sourceDelegate.isInitialized()) source.cancel()
         worker.execute { if (sourceDelegate.isInitialized()) source.close() }; worker.shutdown() // No lifecycle remove/file cleanup.
     }
 }

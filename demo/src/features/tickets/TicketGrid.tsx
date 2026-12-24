@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-type CardAnchor = { path: string; id: string; index: number; top: number };
+type CardAnchor = { path: string; id: string; index: number; top: number; featured?: string };
 export type GridAnchor = CardAnchor | { path: string; shuffle: true; scroll: number };
-export default function TicketGrid({ children, restore, listView }: { listView: boolean; children: ReactNode; restore?: CardAnchor }) {
+export default function TicketGrid({ children, restore, listView, compact }: {
+  listView: boolean; compact: boolean; children: ReactNode; restore?: CardAnchor;
+}) {
   const initial = useRef(restore);
   const grid = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -28,7 +30,7 @@ export default function TicketGrid({ children, restore, listView }: { listView: 
     return () => { window.clearTimeout(timer); stop(); };
   }, []);
   useLayoutEffect(() => {
-    if (listView || !grid.current) return;
+    if (listView || compact || !grid.current) return;
     const cards = Array.from(grid.current.children) as HTMLElement[];
     const measure = () => {
       const rows = cards.map(card => {
@@ -51,6 +53,6 @@ export default function TicketGrid({ children, restore, listView }: { listView: 
     return () => {
       observer.disconnect(); cancelAnimationFrame(measureFrame);
     };
-  }, [children, listView]);
-  return <div ref={grid} className="ticket-grid" data-list={listView || undefined}>{children}</div>;
+  }, [children, listView, compact]);
+  return <div ref={grid} className="ticket-grid" data-compact={compact || undefined} data-list={listView || undefined}>{children}</div>;
 }

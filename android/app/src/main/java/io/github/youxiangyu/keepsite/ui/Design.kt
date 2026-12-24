@@ -9,6 +9,7 @@ object Design {
         Display(28f, Weight.Bold, 1.15f),
         Title(20f, Weight.Bold, 1.2f),
         Subtitle(16f, Weight.Medium, 1.25f),
+        CoverTitle(14f, Weight.Medium, 1.2f),
         Body(15f, Weight.Regular, 1.35f),
         Label(13f, Weight.Medium, 1.3f),
         Caption(12f, Weight.Regular, 1.3f),
@@ -32,6 +33,7 @@ object Design {
         const val XXL = 32
     }
     object Radius {
+        const val THUMBNAIL = 8
         const val PHOTO = 4
         const val IMAGE = 14
         const val CONTROL = 12
@@ -39,6 +41,10 @@ object Design {
         const val SHEET = 22
     }
     object Size {
+        const val BOTTOM_SPACE = 84
+        const val WHEEL_STEP = 96
+        const val WHEEL_HEIGHT = 48
+        const val EDGE_GUARD = 24
         const val TOUCH = 48
         const val SEARCH = 48
         const val INPUT = 52
@@ -49,7 +55,7 @@ object Design {
         const val NAV_ITEM = 56
         const val LIST_COVER = 76
         const val LIST_HEIGHT = 96
-        const val CONTROLS = 288
+        const val BRAND_ICON = 34
         const val BACKDROP_EDGE = 72
         const val ALBUM_SHORT = 118
         const val CHART = 52

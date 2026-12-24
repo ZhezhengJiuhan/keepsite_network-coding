@@ -4,6 +4,7 @@ import json
 from ..state import present_ticket
 from ..store import StoreError, encode, now_ms
 from ..processing_repository import enqueue, cancel_current
+from . import collections
 
 
 def receipt(store, db, user_id, operation_id):
@@ -60,6 +61,10 @@ def apply(store, user_id, identifier, action, body):
                 cancel_current(db, user_id, identifier)
                 should_process = store.processing_enabled
         elif action in ("delete", "batch-delete"):
+            # Removing a star or album membership does not change the ticket's own version.
+            collection = collections.read(db, user_id)
+            if body.expectedCollectionVersion is not None and body.expectedCollectionVersion != collection["version"]:
+                raise StoreError(412, "收藏已更新，请刷新收藏后重新确认删除。")
             # A missing or unauthorized row rolls back the whole selection.
             versions = (body.expectedVersions or {}) if action == "batch-delete" else {identifier: body.expectedVersion}
             for ticket_id in changed_ids:
@@ -72,6 +77,7 @@ def apply(store, user_id, identifier, action, body):
                 db.execute("DELETE FROM ticket_notes WHERE user_id=? AND ticket_id=?", (user_id, ticket_id))
                 store.retire_original(db, user_id, row["original_asset_id"])
                 cancel_current(db, user_id, ticket_id)
+            collections.forget_tickets(db, user_id, collection["catalog"], set(changed_ids))
         elif action == "process":
             store.ticket(db, user_id, identifier)
             if not store.processing_enabled:

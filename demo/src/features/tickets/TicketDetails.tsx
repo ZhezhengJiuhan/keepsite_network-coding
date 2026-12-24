@@ -6,6 +6,7 @@ import Link from '../../app/Link';
 import { editPath } from '../../app/routes';
 import { fieldLabels } from './TicketEditor';
 import TicketImage from './TicketImage';
+import { AddToAlbum, StarButton } from './AlbumCatalog';
 import { useTicketCover } from './coverPreference';
 import ProcessingStatus, { useTicketProcessing, type ProcessingProps } from './ProcessingStatus';
 import TicketNote, { type NoteDraft } from './TicketNote';
@@ -87,6 +88,7 @@ function DetailContent({ source, onDelete, note, pinned, onPin, ...processing }:
         </div>)}
       </dl>
       {note}
+      <div className="detail-collect"><StarButton ticket={ticket} /><AddToAlbum ids={[ticket.id]} /></div>
       <div className="action-row">
         <Link to={editPath(ticket.id, source)} className="primary-button" disabled={busy}><PencilSimple size={18} />编辑电影票</Link>
         <button className="secondary-button delete-ticket" disabled={busy} onClick={onDelete}><Trash size={18} />删除电影票</button>

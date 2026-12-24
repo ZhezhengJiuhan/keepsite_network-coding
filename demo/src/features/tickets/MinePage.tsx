@@ -5,6 +5,7 @@ import Link from '../../app/Link';
 import { detailPath } from '../../app/routes';
 import TicketImage from './TicketImage';
 import { useTicketCover } from './coverPreference';
+import { AlbumShelf } from './AlbumCatalog';
 import { HOME_MONTH_LIMIT, MONTH_PREVIEW_LIMIT, type MonthCollection, type ticketCollections } from './collections';
 
 function CoverImage({ ticket }: { ticket: Ticket }) {
@@ -84,10 +85,7 @@ export default function MinePage({ user, collection, logoutBusy, onLogout, onGui
   const name = user.name.trim() || user.email.split('@')[0] || '当前账号';
   const notes = collection.tickets.filter(ticket => ticket.note);
   return <div className="mine-page">
-    <header className="page-heading">
-      <div><h1>我的</h1></div>
-      <Link to="/tickets" className="secondary-button" onNavigate={onGuide}><BookOpen size={18} />新手教学</Link>
-    </header>
+    <h1 className="visually-hidden">我的</h1>
     <div className="mine-account">
       <section className="profile-summary" aria-label="当前账号">
         <div className="profile-avatar" aria-hidden="true">{user.guestExpiresAt ? <TicketIcon size={32} weight="duotone" /> : Array.from(name)[0]}</div>
@@ -96,13 +94,6 @@ export default function MinePage({ user, collection, logoutBusy, onLogout, onGui
           <p className="profile-stats">{collection.tickets.length} 张电影票 · {collection.months.length} 个观影月份</p>
         </div>
       </section>
-      <nav className="mine-settings" aria-label="设置">
-        <Link to="/devices"><Devices size={21} /><span>账户与设备</span></Link>
-        <Link to="/download/android?from=mine"><DownloadSimple size={21} /><span>下载 Android App</span></Link>
-        <button type="button" disabled={logoutBusy} onClick={onLogout}>
-          <SignOut size={20} /><span>{logoutBusy ? '正在退出…' : '退出登录'}</span>
-        </button>
-      </nav>
     </div>
     {collection.tickets.length ? <>
       <section className="mine-section" aria-labelledby="recent-title">
@@ -117,6 +108,7 @@ export default function MinePage({ user, collection, logoutBusy, onLogout, onGui
           </li>)}
         </ul>
       </section>
+      <AlbumShelf tickets={collection.tickets} />
       {notes.length > 0 && <section className="mine-section" aria-labelledby="notes-title">
         <h2 id="notes-title" className="section-heading">
           <Link to="/tickets?filter=notes" className="section-link">观影随笔<CaretRight size={18} /></Link>
@@ -141,5 +133,14 @@ export default function MinePage({ user, collection, logoutBusy, onLogout, onGui
       <p>录入后，这里会显示最近添加和按月回看。</p>
       <Link to="/tickets/new" className="primary-button">录入第一张电影票</Link>
     </div>}
+    {!collection.tickets.length && <AlbumShelf tickets={collection.tickets} />}
+    <nav className="mine-settings" aria-label="设置">
+      <Link to="/tickets" onNavigate={onGuide}><BookOpen size={21} /><span>新手教学</span></Link>
+      <Link to="/devices"><Devices size={21} /><span>账户与设备</span></Link>
+      <Link to="/download/android?from=mine"><DownloadSimple size={21} /><span>下载 Android App</span></Link>
+      <button type="button" disabled={logoutBusy} onClick={onLogout}>
+        <SignOut size={20} /><span>{logoutBusy ? '正在退出…' : '退出登录'}</span>
+      </button>
+    </nav>
   </div>;
 }

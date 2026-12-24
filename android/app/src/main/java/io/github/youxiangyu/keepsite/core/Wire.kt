@@ -29,7 +29,8 @@ object Wire {
         if (!o.has(key)) invalid()
         return if (o.isNull(key)) null else string(o, key, max)
     }
-    fun id(o: JSONObject, key: String) = text(o, key, 120).takeIf(identifier::matches) ?: invalid()
+    fun id(value: String) = value.takeIf(identifier::matches) ?: invalid()
+    fun id(o: JSONObject, key: String) = id(text(o, key, 120))
     fun fields(o: JSONObject) = TicketFields(
         string(o, "title", 120), string(o, "cinema", 200), string(o, "hall", 200),
         string(o, "seat", 200), string(o, "showtime", 16),
@@ -133,7 +134,8 @@ object Wire {
     }
     fun capabilities(o: JSONObject): Capabilities {
         bool(o, "deviceSync")
-        return Capabilities(bool(o, "processing"), bool(o, "cloudStorage"), nullable(o, "processingUnavailableReason"))
+        return Capabilities(bool(o, "processing"), bool(o, "cloudStorage"), nullable(o, "processingUnavailableReason"),
+            collections = o.has("collections") && bool(o, "collections"))
     }
     fun receipt(o: JSONObject, expected: String): Receipt {
         if (id(o, "operationId") != expected) invalid()

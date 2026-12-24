@@ -116,15 +116,15 @@ class FileHandoffStore(file: File) : HandoffStore {
         Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
     private fun update(value: JSONObject): ProtectedUpdate {
-        val snapshot = UpdateSnapshot(value.getString("release"), if (value.opt("verification") == JSONObject.NULL) null else value.getString("verification"))
+        val snapshot = UpdateSnapshot.restore(value)
         val (_, record) = snapshot.checked()
         val signers = value.getJSONArray("signers").let { (0 until it.length()).map { index -> it.getString(index) }.toSet() }
         val code = value.get("code").let { require(it is Int || it is Long); (it as Number).toLong() }
-        val target = UpdatePolicy.PackageIdentity(UpdatePolicy.PACKAGE, code, signers, value.getInt("minSdk"))
+        val target = UpdatePolicy.PackageIdentity(UpdatePolicy.PACKAGE, code, signers, value.getInt("minSdk"), value.opt("versionName") as? String)
         if (record != null) require(record.code == target.code && setOf(record.certificate) == target.signers)
         return ProtectedUpdate(snapshot, target, boolean(value, "possiblyRead"))
     }
-    private fun json(value: ProtectedUpdate) = JSONObject().put("release", value.snapshot.release).put("verification", value.snapshot.verification ?: JSONObject.NULL)
+    private fun json(value: ProtectedUpdate) = value.snapshot.json().put("versionName", value.target.versionName)
         .put("code", value.target.code).put("signers", JSONArray(value.target.signers.toList())).put("minSdk", value.target.minSdk).put("possiblyRead", value.possiblyRead)
     private fun boolean(value: JSONObject, name: String) = requireNotNull(value.opt(name) as? Boolean)
 }
